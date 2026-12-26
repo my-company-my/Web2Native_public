@@ -176,12 +176,12 @@ python3 tests/scene_vs_chromium.py nombre=captura.png      # escena de dibujo de
 | Parte | Verificación |
 |---|---|
 | Núcleo y JS | 157/157 con QuickJS en Linux; 150/150 sin cairo. Antes, con 116 pruebas: V8 y JSC en Linux con ASan y UBSan |
-| API web contra Chromium | QuickJS 45/46 en Linux, macOS, iOS y Windows (no tiene WebAssembly). Android 44/46: `scrollLeft` redondeaba a píxeles físicos; corregido, falta repetir la prueba. Antes, con 42 pruebas: JSC 42/42, V8 41/42 (la versión usada no tiene `ArrayBuffer.transfer`) |
+| API web contra Chromium | QuickJS 45/46 en Linux, macOS, iOS, Android y Windows (no tiene WebAssembly). Antes, con 42 pruebas: JSC 42/42, V8 41/42 (la versión usada no tiene `ArrayBuffer.transfer`) |
 | Lector de `.w2n` | 7500 archivos corruptos con ASan y UBSan, sin errores de memoria |
 | Layout | 660/660 páginas y 15566/15566 cajas iguales a Chromium 161 (tolerancia de 0.6 px). Prueba al azar más larga: 2457 de 2460 páginas |
 | Texto en macOS e iOS | `w2n_apple_text`: 114/114. Línea base y alto de línea contra la tinta que dibuja TextKit |
 | React | Plantilla, `.jsx` desde HTML, dependencias de npm, Tailwind 3 y 4, recarga al guardar y paquete de Android |
-| Android | Emulador con Android 14: compila con Gradle y abre. Las apps de prueba completan el recorrido, salvo un botón en una de ellas y otro en `tests/transform`; corregido, falta repetir la prueba. Falta un dispositivo real |
+| Android | Emulador con Android 14: compila con Gradle, abre y completa los recorridos de `tests/`. Con las apps de prueba (versión anterior) faltaba un botón en una; corregido, falta repetirlo. Falta un dispositivo real |
 | macOS | macOS 15 con Xcode 16.4: compila, abre y completa los recorridos |
 | iOS | Simulador de iPhone con iOS 18: compila, abre y completa los recorridos. Falta un iPhone real |
 | Windows | Windows Server 2022 con Visual Studio y Windows App SDK 1.6: compila, abre y completa los recorridos. WebGL se probó con Mesa, sin GPU |
