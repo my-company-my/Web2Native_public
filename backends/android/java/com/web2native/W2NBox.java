@@ -66,7 +66,8 @@ final class W2NBox extends ViewGroup {
     ViewGroup kids() { return kind == SCROLL ? content : this; }
 
     // ================================================================ medida y posición: el núcleo decide el tamaño
-    int pw() { return Math.max(0, st.px(x + w) - st.px(x)); } int ph() { return Math.max(0, st.px(y + h) - st.px(y)); }
+    // Android trata como invisible lo que está dentro de una vista de tamaño 0 (tampoco lo lee TalkBack): una caja con hijos mide 1 px como mínimo.
+    int pw() { return Math.max(getChildCount() > 0 ? 1 : 0, st.px(x + w) - st.px(x)); } int ph() { return Math.max(getChildCount() > 0 ? 1 : 0, st.px(y + h) - st.px(y)); }
     private static int ex(int v) { return MeasureSpec.makeMeasureSpec(Math.max(0, v), MeasureSpec.EXACTLY); }
     int[] innerRect() {  // izquierda, arriba, ancho, alto
         int W = pw(), H = ph(); float[] b = style.border; if (kind == SCROLL) return new int[]{st.px(b[3]), st.px(b[0]), W - st.px(b[3]) - st.px(b[1]), H - st.px(b[0]) - st.px(b[2])};
@@ -77,7 +78,7 @@ final class W2NBox extends ViewGroup {
     @Override protected void onMeasure(int a, int b) { setMeasuredDimension(pw(), ph()); if (inner != null) { int[] r = innerRect(); inner.measure(ex(r[2]), ex(r[3])); } for (int i = 0; i < getChildCount(); i++) if (getChildAt(i) instanceof W2NBox) ((W2NBox) getChildAt(i)).measureSelf(); }
     @Override protected void onLayout(boolean c, int l, int t, int r, int b) { if (inner != null) { int[] q = innerRect(); inner.layout(q[0], q[1], q[0] + q[2], q[1] + q[3]); } for (int i = 0; i < getChildCount(); i++) if (getChildAt(i) instanceof W2NBox) ((W2NBox) getChildAt(i)).place(0, 0); }
     void place(float dx, float dy) { int l = st.px(x) + st.px(dx), t = st.px(y) + st.px(dy); layout(l, t, l + pw(), t + ph()); }
-    private boolean moving, moved;
+    private boolean moving, moved; int toX, toY;  // último destino pedido por la página
     private void scrolled() { if (moving) { moved = true; return; } host.action(vid, W2NHost.A_SCROLL, ((ViewGroup) inner).getChildAt(0).getScrollX() / st.d + "," + inner.getScrollY() / st.d, 0); }
     /** Los dos ejes son vistas distintas: se avisa una sola vez, con los dos ya puestos. */
     void scrollNow(int px, int py) { moving = true; moved = false; inner.scrollTo(0, py); ((ViewGroup) inner).getChildAt(0).scrollTo(px, 0); moving = false; if (moved) scrolled(); }
