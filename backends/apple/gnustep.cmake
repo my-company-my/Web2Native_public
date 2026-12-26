@@ -1,0 +1,12 @@
+# Backend AppKit sobre GNUstep: permite ejecutar en Linux el mismo código que usa macOS. Solo para pruebas.
+execute_process(COMMAND gnustep-config --objc-flags OUTPUT_VARIABLE GS_F OUTPUT_STRIP_TRAILING_WHITESPACE)
+separate_arguments(GS_F)
+list(FILTER GS_F EXCLUDE REGEX "^(-MMD|-MP|-O.*|-g|-Wall|-fexec-charset.*|-D_FORTIFY.*|-Wformat.*|-Werror.*|-ffile-prefix.*|-flto.*|-ffat.*)$")
+execute_process(COMMAND gcc -dumpversion OUTPUT_VARIABLE GCC_MAJOR OUTPUT_STRIP_TRAILING_WHITESPACE)
+enable_language(OBJCXX)
+add_library(w2n_apple STATIC backends/apple/apple_common.mm backends/apple/appkit_backend.mm)
+target_compile_definitions(w2n_apple PUBLIC W2N_GNUSTEP=1)
+target_compile_options(w2n_apple PRIVATE ${GS_F} -fobjc-runtime=gcc "SHELL:-idirafter /usr/lib/gcc/x86_64-linux-gnu/${GCC_MAJOR}/include" -std=c++20 -Wno-everything)
+target_link_libraries(w2n_apple PUBLIC w2n_core gnustep-gui gnustep-base objc)
+target_link_libraries(w2n PRIVATE w2n_apple)
+target_compile_definitions(w2n PRIVATE W2N_HAS_UI)

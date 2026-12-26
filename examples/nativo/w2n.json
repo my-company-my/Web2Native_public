@@ -1,0 +1,1 @@
+{ "name": "Nativo", "id": "com.web2native.nativo", "window": { "width": 640, "height": 480 }, "permissions": ["fs.read", "fs.write", "dialog", "menu", "notification", "clipboard", "window", "process:uname"] }

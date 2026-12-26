@@ -1,0 +1,19 @@
+/* Los controles sin reglas conservan el aspecto del sistema. appearance: none permite un aspecto propio. */
+:root { --fondo: #f5f5f7; --tarjeta: #fff; --tinte: #5b4bdb; --texto: #1d1d1f; --suave: #6e6e73; }
+@media (prefers-color-scheme: dark) { :root { --fondo: #1c1c1e; --tarjeta: #2c2c2e; --texto: #f5f5f7; --suave: #98989d; } }
+body { margin: 0; padding: 24px; background: var(--fondo); color: var(--texto); }
+header { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+h1 { margin: 0; }
+.chip { background: var(--tinte); color: #fff; border-radius: 99px; padding: 3px 10px; font-weight: 600; }
+form { display: flex; gap: 8px; margin-bottom: 20px; }
+form input { flex: 1; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+.tarea { background: var(--tarjeta); border: 1px solid rgb(128 128 128 / .2); border-radius: 12px; padding: 14px; display: flex; gap: 10px; align-items: center; box-shadow: 0 2px 8px rgb(0 0 0 / .08); transition: opacity .2s, transform .2s; }
+.tarea:hover { transform: translateY(-2px); }
+.tarea.hecha { opacity: .5; }
+.tarea.hecha .titulo { text-decoration: line-through; }
+.titulo { flex: 1; min-width: 0; }
+footer { margin-top: 20px; display: flex; justify-content: flex-end; }
+.fantasma { appearance: none; background: linear-gradient(135deg, var(--tinte), #b14bdb); color: #fff; border-radius: 8px; padding: 8px 14px; font-weight: 600; }
+.fantasma:hover { opacity: .85; }
+@media (max-width: 480px) { body { padding: 16px; } form { flex-direction: column; } }

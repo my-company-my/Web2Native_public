@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#fff}canvas{display:block}</style><canvas id="c" width="400" height="400"></canvas>
+<script>
+// Escena de referencia sin texto: tests/scene_vs_chromium.py mide la diferencia de color con Chromium.
+const g = document.getElementById("c").getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, 400, 400);
+const cell = (i, f) => { g.save(); g.translate((i % 4) * 100, Math.floor(i / 4) * 100); g.beginPath(); g.rect(2, 2, 96, 96); g.clip(); g.beginPath(); f(); g.restore(); };
+cell(0, () => { g.shadowColor = "rgba(0,0,0,.6)"; g.shadowBlur = 12; g.shadowOffsetX = 6; g.shadowOffsetY = 8; g.fillStyle = "#e33"; g.fillRect(20, 20, 50, 50); });
+cell(1, () => { const q = g.createRadialGradient(40, 40, 5, 55, 55, 45); q.addColorStop(0, "#ff0"); q.addColorStop(.5, "#f08"); q.addColorStop(1, "#00f"); g.fillStyle = q; g.arc(50, 50, 42, 0, 7); g.fill(); });
+cell(2, () => { g.lineWidth = 9; g.lineJoin = "round"; g.lineCap = "round"; g.setLineDash([18, 14]); g.lineDashOffset = 5; g.strokeStyle = "#07a"; g.moveTo(15, 80); g.lineTo(50, 18); g.lineTo(85, 80); g.closePath(); g.stroke(); });
+cell(3, () => { const q = g.createConicGradient(.5, 50, 50); q.addColorStop(0, "red"); q.addColorStop(.33, "lime"); q.addColorStop(.66, "blue"); q.addColorStop(1, "red"); g.fillStyle = q; g.fillRect(8, 8, 84, 84); });
+const p = document.createElement("canvas"); p.width = p.height = 16; const k = p.getContext("2d"); k.fillStyle = "#264"; k.fillRect(0, 0, 8, 8); k.fillStyle = "#fc4"; k.fillRect(8, 8, 8, 8);
+cell(4, () => { const q = g.createPattern(p, "repeat"); q.setTransform(new DOMMatrix().rotate(30).scale(1.5)); g.fillStyle = q; g.fillRect(5, 5, 90, 90); });
+cell(5, () => { g.fillStyle = g.createPattern(p, "repeat-x"); g.translate(0, 40); g.fillRect(0, -30, 100, 80); });
+cell(6, () => { g.imageSmoothingEnabled = false; g.drawImage(p, 0, 0, 16, 16, 10, 10, 80, 80); });
+cell(7, () => { g.drawImage(p, 4, 4, 8, 8, 10, 10, 80, 80); });
+cell(8, () => { g.fillStyle = "#39f"; g.fillRect(10, 10, 60, 60); g.globalCompositeOperation = "source-atop"; g.fillStyle = "#fa0"; g.arc(65, 65, 30, 0, 7); g.fill(); });
+cell(9, () => { g.fillStyle = "#39f"; g.fillRect(10, 10, 60, 60); g.globalCompositeOperation = "multiply"; g.fillStyle = "#fa0"; g.arc(60, 60, 32, 0, 7); g.fill(); });
+cell(10, () => { g.fillStyle = "#39f"; g.fillRect(10, 10, 60, 60); g.globalCompositeOperation = "xor"; g.fillStyle = "#fa0"; g.arc(60, 60, 32, 0, 7); g.fill(); });
+cell(11, () => { g.fillStyle = "#39f"; g.fillRect(10, 10, 60, 60); g.globalCompositeOperation = "destination-over"; g.fillStyle = "#fa0"; g.arc(60, 60, 32, 0, 7); g.fill(); g.globalCompositeOperation = "difference"; g.fillStyle = "#888"; g.fillRect(30, 0, 20, 100); });
+cell(12, () => { g.translate(50, 50); g.rotate(.4); g.scale(1, .5); g.lineWidth = 10; g.strokeStyle = "rgba(200,0,100,.5)"; g.ellipse(0, 0, 40, 40, 0, 0, 7); g.stroke(); });
+cell(13, () => { g.fillStyle = "#5a2"; g.moveTo(50, 5); g.lineTo(78, 92); g.lineTo(5, 38); g.lineTo(95, 38); g.lineTo(22, 92); g.closePath(); g.fill("evenodd"); });
+cell(14, () => { g.lineWidth = 6; const q = g.createLinearGradient(0, 0, 100, 100); q.addColorStop(0, "#0cf"); q.addColorStop(1, "#c0f"); g.strokeStyle = q; g.bezierCurveTo(10, 90, 40, -40, 90, 90); g.moveTo(10, 90); g.bezierCurveTo(40, -40, 60, 140, 90, 10); g.stroke(); });
+const im = new Image(); im.onload = () => { cell(15, () => g.drawImage(im, 5, 5, 90, 90)); document.title = "listo"; };
+im.src = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 90 90" width="90" height="90"><defs><linearGradient id="a" x2="0" y2="1"><stop stop-color="#f60"/><stop offset="1" stop-color="#06f"/></linearGradient><clipPath id="c"><circle cx="45" cy="45" r="40"/></clipPath></defs><g clip-path="url(#c)"><rect width="90" height="90" fill="url(#a)"/><path d="M0 60q20-30 45 0t45 0v30H0z" fill="#fff" fill-opacity=".6"/></g><g stroke="#222" stroke-width="3" fill="none" transform="rotate(20 45 45)"><path d="M25 45a20 20 0 1 0 40 0"/><polyline points="30,30 36,24 42,30"/></g></svg>');
+</script>

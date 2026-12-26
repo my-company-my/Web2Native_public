@@ -1,0 +1,10 @@
+build/
+build-*/
+dist/
+.w2n/
+node_modules/
+__pycache__/
+out/
+privado/
+subir/
+*_privada.pem

@@ -1,0 +1,175 @@
+package com.web2native;
+
+import android.annotation.SuppressLint;
+import android.content.Context;
+import android.content.res.Configuration;
+import android.content.res.ColorStateList;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Matrix;
+import android.graphics.RectF;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.Layout;
+import android.text.Spanned;
+import android.text.TextWatcher;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.widget.ArrayAdapter;
+import android.widget.CompoundButton;
+import android.widget.EditText;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.TableLayout;
+import android.widget.TableRow;
+import android.widget.TextView;
+import androidx.appcompat.widget.AppCompatButton;
+import androidx.appcompat.widget.AppCompatEditText;
+import androidx.appcompat.widget.AppCompatTextView;
+import androidx.core.view.ViewCompat;
+import androidx.core.widget.NestedScrollView;
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.checkbox.MaterialCheckBox;
+import com.google.android.material.materialswitch.MaterialSwitch;
+import com.google.android.material.progressindicator.LinearProgressIndicator;
+import com.google.android.material.radiobutton.MaterialRadioButton;
+import com.google.android.material.slider.Slider;
+import com.google.android.material.textfield.MaterialAutoCompleteTextView;
+import com.google.android.material.textfield.TextInputEditText;
+import com.google.android.material.textfield.TextInputLayout;
+
+/** Una caja del layout. Contiene su decoración, sus hijos y, si corresponde, un widget de Material. */
+@SuppressLint("ViewConstructor")
+final class W2NBox extends ViewGroup {
+    static final int CONTAINER = 0, SCROLL = 1, TEXT = 2, IMAGE = 3, BUTTON = 4, FIELD = 5, AREA = 6, CHECK = 7, RADIO = 8, SWITCH = 9, SELECT = 10, SLIDER = 11, PROGRESS = 12, TABLE = 13, CANVAS = 14;
+    final W2NHost host; final Styler st; final int vid, kind; Data.Style style = new Data.Style(); Data.Control ctl; Data.Table table; Data.Text text; float x, y, w, h; final float[] inset = new float[4];
+    View inner; Content content; boolean quiet; float cw, ch;
+
+    /** Contenido de un scroll: coloca a los hijos en su posición absoluta. */
+    static final class Content extends ViewGroup {
+        final W2NBox box; Content(W2NBox b) { super(b.getContext()); box = b; setClipChildren(false); }
+        @Override public boolean dispatchTouchEvent(MotionEvent e) { Boolean r = box.host.jump(this, e); return r != null ? r : super.dispatchTouchEvent(e); }
+        @Override protected void onMeasure(int a, int b) { setMeasuredDimension(box.st.px(box.cw), box.st.px(box.ch)); for (int i = 0; i < getChildCount(); i++) ((W2NBox) getChildAt(i)).measureSelf(); }
+        @Override protected void onLayout(boolean c, int l, int t, int r, int b) { for (int i = 0; i < getChildCount(); i++) ((W2NBox) getChildAt(i)).place(-box.style.border[3], -box.style.border[0]); }
+    }
+    @Override public boolean dispatchTouchEvent(MotionEvent e) { Boolean r = host.jump(this, e); return r != null ? r : super.dispatchTouchEvent(e); }
+    W2NBox(W2NHost h, int id, int kind) {
+        super(h.getContext()); host = h; st = h.st; vid = id; this.kind = kind; setWillNotDraw(false); setClipChildren(false); setClipToPadding(false); Context c = getContext();
+        if (kind == SCROLL) { NestedScrollView v = new NestedScrollView(c); HorizontalScrollView q = new HorizontalScrollView(c) { @Override public boolean onInterceptTouchEvent(MotionEvent e) { return style.scrollX && super.onInterceptTouchEvent(e); } @Override public boolean onTouchEvent(MotionEvent e) { return style.scrollX && super.onTouchEvent(e); } }; content = new Content(this); q.addView(content); q.setHorizontalScrollBarEnabled(false); v.addView(q, new LayoutParams(-1, -2)); View.OnScrollChangeListener l = (a, x1, y1, x0, y0) -> scrolled(); v.setOnScrollChangeListener((NestedScrollView.OnScrollChangeListener) (a, x1, y1, x0, y0) -> l.onScrollChange(a, x1, y1, x0, y0)); q.setOnScrollChangeListener(l); inner = v; addView(v); }
+        else if (kind == TEXT) { AppCompatTextView t = new AppCompatTextView(c); t.setIncludeFontPadding(false); t.setPadding(0, 0, 0, 0); t.setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE); t.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE); inner = t; addView(t); }
+        else if (kind == IMAGE) { inner = new ImageView(c); addView(inner); }
+    }
+    ViewGroup kids() { return kind == SCROLL ? content : this; }
+
+    // ================================================================ medida y posición: el núcleo decide el tamaño
+    int pw() { return Math.max(0, st.px(x + w) - st.px(x)); } int ph() { return Math.max(0, st.px(y + h) - st.px(y)); }
+    private static int ex(int v) { return MeasureSpec.makeMeasureSpec(Math.max(0, v), MeasureSpec.EXACTLY); }
+    int[] innerRect() {  // izquierda, arriba, ancho, alto
+        int W = pw(), H = ph(); float[] b = style.border; if (kind == SCROLL) return new int[]{st.px(b[3]), st.px(b[0]), W - st.px(b[3]) - st.px(b[1]), H - st.px(b[0]) - st.px(b[2])};
+        if (kind == TEXT) { boolean free = text != null && !text.wrap && !text.ellipsis && (text.align == 0 || text.align == 1); return new int[]{0, 0, free ? Math.max(st.px(w), (int) st.natural(((TextView) inner).getText()) + 1) : st.px(w), H}; }
+        if (kind == IMAGE || kind == CANVAS || (ctl != null && !ctl.natural && kind != BUTTON)) return new int[]{st.px(inset[3]), st.px(inset[0]), W - st.px(inset[1]) - st.px(inset[3]), H - st.px(inset[0]) - st.px(inset[2])}; return new int[]{0, 0, W, H};
+    }
+    void measureSelf() { measure(ex(pw()), ex(ph())); }
+    @Override protected void onMeasure(int a, int b) { setMeasuredDimension(pw(), ph()); if (inner != null) { int[] r = innerRect(); inner.measure(ex(r[2]), ex(r[3])); } for (int i = 0; i < getChildCount(); i++) if (getChildAt(i) instanceof W2NBox) ((W2NBox) getChildAt(i)).measureSelf(); }
+    @Override protected void onLayout(boolean c, int l, int t, int r, int b) { if (inner != null) { int[] q = innerRect(); inner.layout(q[0], q[1], q[0] + q[2], q[1] + q[3]); } for (int i = 0; i < getChildCount(); i++) if (getChildAt(i) instanceof W2NBox) ((W2NBox) getChildAt(i)).place(0, 0); }
+    void place(float dx, float dy) { int l = st.px(x) + st.px(dx), t = st.px(y) + st.px(dy); layout(l, t, l + pw(), t + ph()); }
+    private boolean moving, moved;
+    private void scrolled() { if (moving) { moved = true; return; } host.action(vid, W2NHost.A_SCROLL, ((ViewGroup) inner).getChildAt(0).getScrollX() / st.d + "," + inner.getScrollY() / st.d, 0); }
+    /** Los dos ejes son vistas distintas: se avisa una sola vez, con los dos ya puestos. */
+    void scrollNow(int px, int py) { moving = true; moved = false; inner.scrollTo(0, py); ((ViewGroup) inner).getChildAt(0).scrollTo(px, 0); moving = false; if (moved) scrolled(); }
+    void setFrame(Data.Reader r) { x = r.f(); y = r.f(); w = r.f(); h = r.f(); for (int i = 0; i < 4; i++) inset[i] = r.f(); fitSlider(); applyTransform(); requestLayout(); if (getParent() != null) ((View) getParent()).requestLayout(); invalidate(); }
+    void setStyle(Data.Style s) {
+        style = s; setAlpha(s.opacity); setVisibility(s.visible ? VISIBLE : INVISIBLE); applyTransform(); if (kind == IMAGE) { ImageView.ScaleType[] f = {ImageView.ScaleType.FIT_XY, ImageView.ScaleType.FIT_CENTER, ImageView.ScaleType.CENTER_CROP, ImageView.ScaleType.CENTER, ImageView.ScaleType.CENTER_INSIDE}; ((ImageView) inner).setScaleType(f[s.fit]); }
+        View a = inner != null && kind != SCROLL ? inner : this; if (!s.label.isEmpty()) { a.setContentDescription(s.label); } if (s.role.equals("heading")) ViewCompat.setAccessibilityHeading(this, true); requestLayout(); invalidate();
+    }
+    /** El núcleo entrega una matriz respecto al centro. Las de traslación, escala y rotación usan las propiedades de View. */
+    private Matrix free;
+    private void applyTransform() { float[] m = style.m; setPivotX(pw() / 2f); setPivotY(ph() / 2f); setTranslationX(m[4] * st.d); setTranslationY(m[5] * st.d); double sx = Math.hypot(m[0], m[1]), rot = Math.atan2(m[1], m[0]), sy = Math.hypot(m[2], m[3]); boolean rigid = Math.abs(m[0] * m[2] + m[1] * m[3]) < 1e-4; if (m[0] * m[3] - m[1] * m[2] < 0) sy = -sy; free = null; if (rigid) { setScaleX((float) sx); setScaleY((float) sy); setRotation((float) Math.toDegrees(rot)); } else { setScaleX(1); setScaleY(1); setRotation(0); free = new Matrix(); free.setValues(new float[]{m[0], m[2], 0, m[1], m[3], 0, 0, 0, 1}); free.preTranslate(-pw() / 2f, -ph() / 2f); free.postTranslate(pw() / 2f, ph() / 2f); } }
+
+    // ================================================================ dibujo
+    @Override public void draw(Canvas c) { if (free == null && style.poly.length < 6) { super.draw(c); return; } c.save(); if (free != null) c.concat(free); if (style.poly.length >= 6) { float[] q = style.poly; android.graphics.Path k = new android.graphics.Path(); k.moveTo(q[0] * st.d, q[1] * st.d); for (int i = 2; i + 1 < q.length; i += 2) k.lineTo(q[i] * st.d, q[i + 1] * st.d); k.close(); c.clipPath(k); } super.draw(c); c.restore(); }
+    @Override protected void onDraw(Canvas c) { st.draw(c, style, new RectF(0, 0, getWidth(), getHeight())); if (bmp != null) { int[] r = innerRect(); pic.setFilterBitmap(!style.pixelated); c.drawBitmap(bmp, null, new RectF(r[0], r[1], r[0] + r[2], r[1] + r[3]), pic); } }
+
+    // ================================================================ canvas: un Bitmap (2D, SVG, fondos) o un TextureView (WebGL)
+    android.graphics.Bitmap bmp; private final android.graphics.Paint pic = new android.graphics.Paint(); private android.view.TextureView tv; private int gw, gh;
+    void setBitmap(android.graphics.Bitmap b) { bmp = b; invalidate(); }
+    void glView(int w, int h, boolean opaque) {
+        gw = w; gh = h; if (tv != null) { tv.setOpaque(opaque); if (tv.getSurfaceTexture() != null) tv.getSurfaceTexture().setDefaultBufferSize(w, h); return; } if (android.os.Build.FINGERPRINT.startsWith("robolectric")) return; tv = new android.view.TextureView(getContext()); tv.setOpaque(opaque); inner = tv;
+        tv.setSurfaceTextureListener(new android.view.TextureView.SurfaceTextureListener() {
+            private android.view.Surface s; @Override public void onSurfaceTextureAvailable(android.graphics.SurfaceTexture t, int a, int b) { t.setDefaultBufferSize(gw, gh); s = new android.view.Surface(t); host.surface(vid, s); } @Override public void onSurfaceTextureSizeChanged(android.graphics.SurfaceTexture t, int a, int b) { t.setDefaultBufferSize(gw, gh); }
+            @Override public boolean onSurfaceTextureDestroyed(android.graphics.SurfaceTexture t) { host.surface(vid, null); if (s != null) s.release(); return true; } @Override public void onSurfaceTextureUpdated(android.graphics.SurfaceTexture t) { if (bmp != null) setBitmap(null); }
+        }); host.later(() -> { if (tv.getParent() == null) { addView(tv, 0); requestLayout(); } });
+    }
+    @Override protected void dispatchDraw(Canvas c) { if (!style.clip) { super.dispatchDraw(c); return; } float[] b = style.border; float d = st.d; RectF in = new RectF(b[3] * d, b[0] * d, getWidth() - b[1] * d, getHeight() - b[2] * d); float[] r = new float[4]; for (int i = 0; i < 4; i++) r[i] = style.radius[i] - b[0]; c.save(); c.clipPath(st.rounded(in, r, 0)); super.dispatchDraw(c); c.restore(); }
+
+    void setText(Data.Text t) { text = t; TextView v = (TextView) inner; v.setTextIsSelectable(t.selectable); v.setGravity(t.align == 3 ? Gravity.CENTER_HORIZONTAL : t.align == 2 || t.align == 5 ? Gravity.END : Gravity.START); if (t.ellipsis && !t.wrap) { v.setMaxLines(1); v.setEllipsize(android.text.TextUtils.TruncateAt.END); } else { v.setMaxLines(Integer.MAX_VALUE); v.setEllipsize(null); } v.setText(st.spans(t), TextView.BufferType.SPANNABLE); requestLayout(); }
+    int hitText(float px, float py) { TextView v = (TextView) inner; Layout l = v.getLayout(); if (l == null) return -1; int X = st.px(px), Y = st.px(py); if (Y < 0 || Y >= l.getHeight()) return -1; int ln = l.getLineForVertical(Y); if (X < l.getLineLeft(ln) || X > l.getLineRight(ln)) return -1; int o = l.getOffsetForHorizontal(ln, X); if (o > 0 && l.getPrimaryHorizontal(o) > X) o--; Styler.RunSpan[] s = ((Spanned) v.getText()).getSpans(o, o, Styler.RunSpan.class); for (Styler.RunSpan q : s) if (((Spanned) v.getText()).getSpanEnd(q) > o) return q.index; return s.length > 0 ? s[s.length - 1].index : -1; }
+    void setImage(byte[] b) { ((ImageView) inner).setImageBitmap(b.length == 0 ? null : BitmapFactory.decodeByteArray(b, 0, b.length)); }
+
+    // ================================================================ controles de Material 3
+    static boolean themed(int kind) { return kind == CHECK || kind == RADIO || kind == SWITCH || kind == SLIDER || kind == PROGRESS; }
+    /** El mismo tema, claro u oscuro según el fondo que el control tiene debajo. Con el tema equivocado, el borde de una casilla no se ve. */
+    private static Context theme(Context c, boolean dark) {
+        int now = c.getResources().getConfiguration().uiMode; if (((now & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES) == dark) return c;
+        Configuration k = new Configuration(); k.fontScale = 0; k.uiMode = now & ~Configuration.UI_MODE_NIGHT_MASK | (dark ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO); android.view.ContextThemeWrapper w = new android.view.ContextThemeWrapper(c, com.google.android.material.R.style.Theme_Material3_DayNight_NoActionBar); w.applyOverrideConfiguration(k); return w;
+    }
+    static View make(Context c, Data.Control s) {
+        if (themed(s.kind)) c = theme(c, s.dark);
+        switch (s.kind) {
+            case BUTTON: return s.natural ? new MaterialButton(c) : new AppCompatButton(c);
+            case FIELD: case AREA: { if (!s.natural) return new AppCompatEditText(c); TextInputLayout l = new TextInputLayout(c, null, com.google.android.material.R.attr.textInputOutlinedStyle); l.addView(new TextInputEditText(l.getContext()), new android.widget.LinearLayout.LayoutParams(-1, -1)); return l; }
+            case CHECK: return new MaterialCheckBox(c); case RADIO: return new MaterialRadioButton(c); case SWITCH: return new MaterialSwitch(c);
+            case SELECT: if (!s.natural) { AppCompatTextView v = new AppCompatTextView(c); v.setSingleLine(true); v.setEllipsize(android.text.TextUtils.TruncateAt.END); v.setGravity(Gravity.CENTER_VERTICAL); v.setClickable(true); return v; }  // con fondo o borde del autor: texto y flecha, con el menú del sistema
+                { TextInputLayout l = new TextInputLayout(c, null, com.google.android.material.R.attr.textInputOutlinedExposedDropdownMenuStyle); MaterialAutoCompleteTextView a = new MaterialAutoCompleteTextView(l.getContext()); a.setInputType(InputType.TYPE_NULL); l.addView(a, new android.widget.LinearLayout.LayoutParams(-1, -2)); return l; }
+            case SLIDER: return new Slider(c); default: return new LinearProgressIndicator(c);
+        }
+    }
+    static EditText edit(View v) { return v instanceof TextInputLayout ? ((TextInputLayout) v).getEditText() : (EditText) v; }
+    static void configure(View v, Data.Control s, Styler st) {
+        v.setEnabled(s.enabled); boolean tint = s.tint.sys != 5; ColorStateList tl = tint ? ColorStateList.valueOf(st.color(s.tint)) : null; android.graphics.Typeface tf = st.typeface(s.family, s.weight, s.italic);
+        switch (s.kind) {
+            case BUTTON: { TextView b = (TextView) v; if (!s.natural) { b.setText(""); b.setBackground(null); b.setMinWidth(0); b.setMinimumWidth(0); b.setMinHeight(0); b.setMinimumHeight(0); b.setPadding(0, 0, 0, 0); break; } b.setText(s.text); if (!s.primary) { int[][] on = {{android.R.attr.state_enabled}, {}}; int bg = com.google.android.material.color.MaterialColors.getColor(v, com.google.android.material.R.attr.colorSecondaryContainer), fg = com.google.android.material.color.MaterialColors.getColor(v, com.google.android.material.R.attr.colorOnSecondaryContainer), off = com.google.android.material.color.MaterialColors.getColor(v, com.google.android.material.R.attr.colorOnSurface) & 0xFFFFFF; v.setBackgroundTintList(new ColorStateList(on, new int[]{bg, off | 0x1F000000})); b.setTextColor(new ColorStateList(on, new int[]{fg, off | 0x61000000})); }  // variante tonal de Material 3
+                if (Math.abs(s.fontSize - 16) > .1f) b.setTextSize(TypedValue.COMPLEX_UNIT_DIP, s.fontSize); if (s.weight != 400) b.setTypeface(tf); if (tl != null) v.setBackgroundTintList(tl); break; }
+            case FIELD: case AREA: {
+                EditText e = edit(v); String t = s.type; int in = s.kind == AREA ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES : t.equals("password") ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD : t.equals("email") ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS : t.equals("number") ? InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED : t.equals("tel") ? InputType.TYPE_CLASS_PHONE : t.equals("url") ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI : InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
+                if (e.getInputType() != in) e.setInputType(in); e.setTypeface(tf); e.setTextSize(TypedValue.COMPLEX_UNIT_DIP, s.fontSize); if (s.color.sys != 9) e.setTextColor(st.color(s.color)); if (v instanceof TextInputLayout) { ((TextInputLayout) v).setHint(s.placeholder); } else { e.setHint(s.placeholder); e.setHintTextColor(st.color(s.hint)); e.setBackground(null); e.setPadding(0, 0, 0, 0); e.setIncludeFontPadding(false); } if (s.kind == AREA) { e.setGravity(Gravity.TOP | Gravity.START); e.setMinLines(s.rows); } else e.setGravity(Gravity.CENTER_VERTICAL | (s.align == 3 ? Gravity.CENTER_HORIZONTAL : s.align == 2 || s.align == 5 ? Gravity.END : Gravity.START)); e.setFocusable(!s.readOnly); e.setFocusableInTouchMode(!s.readOnly); e.setImeOptions(t.equals("search") ? EditorInfo.IME_ACTION_SEARCH : EditorInfo.IME_ACTION_DONE); if (!e.getText().toString().equals(s.text)) { e.setText(s.text); e.setSelection(e.hasFocus() ? e.length() : 0); }  // sin foco se ve el principio del texto, como en los navegadores
+                e.setEnabled(s.enabled); break; }
+            case CHECK: case RADIO: case SWITCH: { CompoundButton b = (CompoundButton) v; b.setMinimumWidth(0); b.setMinWidth(0); b.setMinimumHeight(0); b.setMinHeight(0); b.setPadding(0, 0, 0, 0); if (b.isChecked() != s.checked) { b.setChecked(s.checked); b.jumpDrawablesToCurrentState(); } if (tl != null) b.setButtonTintList(tl); break; }
+            case SELECT: if (!s.natural) { TextView t = (TextView) v; t.setTypeface(tf); t.setTextSize(TypedValue.COMPLEX_UNIT_DIP, s.fontSize); int col = st.color(s.color); t.setTextColor(col); t.setText(s.selected >= 0 && s.selected < s.options.length ? s.options[s.selected] : ""); android.graphics.drawable.Drawable d = androidx.appcompat.content.res.AppCompatResources.getDrawable(v.getContext(), com.google.android.material.R.drawable.mtrl_ic_arrow_drop_down); if (d != null) { d = d.mutate(); int k = st.px(Math.min(24, s.fontSize * 1.4f)); d.setBounds(0, 0, k, k); d.setTint(col); t.setCompoundDrawablesRelative(null, null, d, null); } break; }
+                { MaterialAutoCompleteTextView a = (MaterialAutoCompleteTextView) edit(v); a.setTextSize(TypedValue.COMPLEX_UNIT_DIP, s.fontSize); a.setAdapter(new ArrayAdapter<String>(v.getContext(), android.R.layout.simple_list_item_1, s.options) { @Override public boolean isEnabled(int i) { return !s.off[i]; } @Override public boolean areAllItemsEnabled() { return false; } }); a.setText(s.selected >= 0 && s.selected < s.options.length ? s.options[s.selected] : "", false); a.setEnabled(s.enabled); break; }
+            case SLIDER: { Slider q = (Slider) v; float max = Math.max(s.max, s.min + 1e-3f), step = s.step; q.setStepSize(0); q.setValue(Math.max(Math.min(q.getValue(), q.getValueTo()), q.getValueFrom())); if (s.min < q.getValueTo()) { q.setValueFrom(s.min); q.setValueTo(max); } else { q.setValueTo(max); q.setValueFrom(s.min); } float n = step > 0 ? Math.round((s.value - s.min) / step) * step + s.min : s.value; q.setValue(Math.max(s.min, Math.min(max, n))); q.setLabelBehavior(com.google.android.material.slider.LabelFormatter.LABEL_GONE); if (tl != null) { q.setTrackActiveTintList(tl); q.setThumbTintList(tl); q.setTrackInactiveTintList(tl.withAlpha(61)); } break; }  // la pista inactiva usa el mismo color al 24 %: se ve bien sobre fondos claros y oscuros
+            default: { LinearProgressIndicator p = (LinearProgressIndicator) v; if (p.isIndeterminate() != s.indeterminate) p.setIndeterminate(s.indeterminate); if (!s.indeterminate) { p.setMax(1000); p.setProgressCompat(Math.round((s.value - s.min) / Math.max(1e-6f, s.max - s.min) * 1000), false); } if (tint) p.setIndicatorColor(st.color(s.tint)); }
+        }
+    }
+    static byte[] measure(Context c, Data.Control s, Styler st) {
+        View v = make(c, s); configure(v, s, st); int un = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED); float fw = s.cols * s.fontSize * .55f + (s.natural ? 32 : 0); boolean sized = s.kind == FIELD || s.kind == AREA; v.setLayoutParams(new LayoutParams(-2, -2)); v.measure(sized ? ex(st.px(fw)) : un, un); float W = v.getMeasuredWidth() / st.d, H = v.getMeasuredHeight() / st.d; if (s.kind == SLIDER) W = 160; if (s.kind == PROGRESS) W = 200; if (s.kind == SELECT && !s.natural) { TextView t = (TextView) v; float m = 0; for (String o : s.options) m = Math.max(m, t.getPaint().measureText(o)); W = m / st.d + Math.min(24, s.fontSize * 1.4f); } else if (s.kind == SELECT) { float m = 0; for (String o : s.options) m = Math.max(m, new android.text.TextPaint(edit(v).getPaint()).measureText(o)); W = m / st.d + 72; v.measure(ex(st.px(W)), un); H = v.getMeasuredHeight() / st.d; }
+        float base = H * .72f; if (v instanceof TextInputLayout || v instanceof TextView) { v.layout(0, 0, v.getMeasuredWidth(), v.getMeasuredHeight()); int b = v.getBaseline(); if (b > 0) base = b / st.d; } return new Data.Writer().f((float) Math.ceil(W)).f((float) Math.ceil(H)).f(base).done();
+    }
+    /** El deslizador de Material mide 44 dp de alto. En una caja más baja taparía lo que tiene debajo. */
+    private void fitSlider() { if (kind != SLIDER || inner == null || h <= 0) return; Slider q = (Slider) inner; float k = Math.max(8, Math.min(44, h)); q.setThumbHeight(st.px(k)); q.setTrackHeight(st.px(k * 16 / 44)); }
+    void setControl(Data.Control s) {
+        if (inner != null && themed(kind) && ctl != null && ctl.dark != s.dark) { removeView(inner); inner = null; }
+        ctl = s; quiet = true; boolean first = inner == null; if (first) { inner = make(getContext(), s); addView(inner, 0); } configure(inner, s, st); fitSlider(); if (first) wire(); quiet = false; requestLayout();
+    }
+    @SuppressLint("ClickableViewAccessibility") private void wire() {
+        switch (kind) {
+            case BUTTON: inner.setOnClickListener(v -> host.action(vid, W2NHost.A_CLICK, "", 0)); break;
+            case FIELD: case AREA: { EditText e = edit(inner); e.addTextChangedListener(new TextWatcher() { @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {} @Override public void onTextChanged(CharSequence s, int a, int b, int c) {} @Override public void afterTextChanged(Editable s) { if (quiet) return; ctl.text = s.toString(); host.action(vid, W2NHost.A_INPUT, ctl.text, 0); } }); e.setOnFocusChangeListener((v, f) -> { if (quiet) return; if (f) host.action(vid, W2NHost.A_FOCUS, "", 0); else { host.action(vid, W2NHost.A_CHANGE, "", 0); host.action(vid, W2NHost.A_BLUR, "", 0); } }); if (kind == FIELD) e.setOnEditorActionListener((v, id, k) -> { if (k != null && k.getAction() != android.view.KeyEvent.ACTION_DOWN) return true; if (!host.key("keydown", "Enter")) host.action(vid, W2NHost.A_SUBMIT, "", 0); return true; }); break; }
+            case CHECK: case RADIO: case SWITCH: ((CompoundButton) inner).setOnCheckedChangeListener((b, on) -> { if (!quiet) host.action(vid, W2NHost.A_TOGGLE, "", on ? 1 : 0); }); break;
+            case SELECT: if (!ctl.natural) { inner.setOnClickListener(v -> { androidx.appcompat.widget.PopupMenu m = new androidx.appcompat.widget.PopupMenu(getContext(), v); for (int i = 0; i < ctl.options.length; i++) m.getMenu().add(0, i, i, ctl.options[i]).setEnabled(!ctl.off[i]).setCheckable(true).setChecked(i == ctl.selected); m.setOnMenuItemClickListener(i -> { host.action(vid, W2NHost.A_SELECT, "", i.getItemId()); return true; }); m.show(); }); break; } ((MaterialAutoCompleteTextView) edit(inner)).setOnItemClickListener((a, v, i, id) -> host.action(vid, W2NHost.A_SELECT, "", i)); break;
+            case SLIDER: { Slider s = (Slider) inner; s.addOnChangeListener((q, v, user) -> { if (user) host.action(vid, W2NHost.A_SLIDE, "", v); }); s.addOnSliderTouchListener(new Slider.OnSliderTouchListener() { @Override public void onStartTrackingTouch(Slider q) {} @Override public void onStopTrackingTouch(Slider q) { host.action(vid, W2NHost.A_CHANGE, "", 0); } }); break; }
+            default:
+        }
+    }
+    // ================================================================ tabla: TableLayout del sistema con filas que responden al toque
+    static View makeTable(Context c, Data.Table t, Styler st, java.util.function.IntConsumer click) {
+        TableLayout l = new TableLayout(c); l.setStretchAllColumns(true); l.setShrinkAllColumns(true); TypedValue rp = new TypedValue(); c.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, rp, true);
+        for (int i = t.header.length > 0 ? -1 : 0; i < t.rows.length; i++) { boolean hd = i < 0; String[] q = hd ? t.header : t.rows[i]; TableRow r = new TableRow(c); r.setMinimumHeight(st.px(hd ? 48 : 52)); r.setGravity(Gravity.CENTER_VERTICAL); for (String s : q) { AppCompatTextView v = new AppCompatTextView(c); v.setText(s); v.setTextAppearance(hd ? com.google.android.material.R.style.TextAppearance_Material3_TitleSmall : com.google.android.material.R.style.TextAppearance_Material3_BodyMedium); v.setPadding(st.px(16), st.px(4), st.px(16), st.px(4)); r.addView(v); } if (!hd && click != null) { int k = i; r.setBackgroundResource(rp.resourceId); r.setOnClickListener(v -> click.accept(k)); } l.addView(r); View line = new View(c); Data.Paint2 sep = new Data.Paint2(); sep.sys = 6; line.setBackgroundColor(st.color(sep)); l.addView(line, new TableLayout.LayoutParams(-1, st.px(1))); } return l;
+    }
+    static byte[] measureTable(Context c, Data.Table t, float w, Styler st) { View v = makeTable(c, t, st, null); int un = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED); v.measure(w > 0 ? ex(st.px(w)) : un, un); return new Data.Writer().f(w > 0 ? w : v.getMeasuredWidth() / st.d).f(v.getMeasuredHeight() / st.d).f(0).done(); }
+    void setTable(Data.Table t) { table = t; if (inner != null) removeView(inner); inner = makeTable(getContext(), t, st, i -> host.action(vid, W2NHost.A_ROW, "", i)); addView(inner, 0); }
+}

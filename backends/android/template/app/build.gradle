@@ -1,0 +1,26 @@
+// Proyecto generado por: w2n package --target android
+plugins { id "com.android.application" }
+android {
+    namespace "@ID@"
+    compileSdk 35
+    defaultConfig {
+        applicationId "@ID@"; minSdk 29; targetSdk 35; versionCode 1; versionName "@VERSION@"
+        externalNativeBuild { cmake { arguments "-DW2N_SYSTEM_JS=@JS_SYSTEM@", "-DANDROID_STL=c++_shared"; targets "web2native" } }
+        ndk { abiFilters "arm64-v8a", "x86_64" }
+    }
+    buildFeatures { buildConfig false }
+    buildTypes {
+        // assembleDebug compilaría el motor sin optimizar (-O0) y las apps se congelan. El Java sigue siendo depurable.
+        debug { externalNativeBuild { cmake { arguments "-DCMAKE_BUILD_TYPE=RelWithDebInfo" } } }
+        release { minifyEnabled false }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    sourceSets { main { java.srcDirs = ["@W2N_ROOT@/backends/android/java"] } }
+    externalNativeBuild { cmake { path "@W2N_ROOT@/CMakeLists.txt" } }
+    androidResources { noCompress "w2n" }
+}
+dependencies {
+    implementation "com.google.android.material:material:1.12.0"
+    implementation "androidx.appcompat:appcompat:1.7.0"
+    implementation "androidx.gridlayout:gridlayout:1.0.0"
+}

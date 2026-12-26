@@ -1,0 +1,335 @@
+name: Pruebas
+on:
+  workflow_dispatch:
+    inputs:
+      solo:
+        description: "Plataformas, por ejemplo: only:ios only:windows. Vacío: todas"
+        default: ""
+  push:
+    branches: [main]
+    paths: [".github/**"]
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    # «only:<job>» en el commit o en «solo» ejecuta solo esos jobs.
+    if: ${{ !contains((inputs.solo || github.event.head_commit.message), 'only:') || contains((inputs.solo || github.event.head_commit.message), 'only:linux') }}
+    name: Linux (pruebas internas y referencia Chromium)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CON_APPS: ${{ secrets.APPS_KEY != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apps privadas
+        if: env.CON_APPS == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/Web2Native_apps
+          ssh-key: ${{ secrets.APPS_KEY }}
+          path: privado
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Dependencias
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y libcairo2-dev libegl-dev libegl-mesa0 libgles-dev
+          pip install playwright fonttools pillow numpy
+          playwright install --with-deps chromium
+          npm i -g esbuild
+      - name: Compilar
+        run: cmake -B build/ci -DW2N_CAIRO=ON && cmake --build build/ci -j4
+      - name: Núcleo (w2n_tests)
+        if: ${{ !cancelled() }}
+        run: set -o pipefail; mkdir -p out/internas; build/ci/w2n_tests 2>&1 | tee out/internas/nucleo.log
+      - name: Layout contra Chromium
+        if: ${{ !cancelled() }}
+        run: set -o pipefail; mkdir -p out/internas; python tests/layout_vs_chromium.py build/ci/w2n 600 7 2>&1 | tee out/internas/layout.log
+      - name: API web contra Chromium
+        if: ${{ !cancelled() }}
+        run: set -o pipefail; mkdir -p out/internas; python tests/web_vs_chromium.py build/ci/w2n_probe quickjs 2>&1 | tee out/internas/web.log
+      - name: Escena de dibujo
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail; mkdir -p out/internas
+          build/ci/w2n_probe tests/scene 5000 quickjs out/internas/escena.rgba
+          python -c 'from PIL import Image; d=open("out/internas/escena.rgba","rb").read(); Image.frombytes("RGBA",(400,400),d).save("out/internas/escena.png")'
+          python tests/scene_vs_chromium.py linux=out/internas/escena.png | tee out/internas/escena.log
+          cp /tmp/scene_all.png out/internas/escena_comparada.png
+      - name: Avisos de w2n check
+        if: ${{ !cancelled() }}
+        run: |
+          bash .github/ci/callado.sh preparar .github/ci/preparar.sh
+          for a in $(.github/ci/apps.sh | grep -v -x -E 'scene|transform|web'); do mkdir -p out/$a; build/ci/w2n check build/apps/$a --yes > out/$a/check.log 2>&1; done
+      - name: Recorrido de referencia en Chromium
+        if: ${{ !cancelled() }}
+        run: bash .github/ci/callado.sh recorrido .github/ci/todas.sh chromium
+      - name: Cifrar resultados
+        if: ${{ !cancelled() }}
+        run: bash .github/ci/cifrar.sh linux
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: linux, path: subir/linux.tar.gz.p7m, retention-days: 14 }
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: web-linux, path: subir/web/*.log, retention-days: 14, if-no-files-found: ignore }
+
+  windows:
+    # «only:<job>» en el commit o en «solo» ejecuta solo esos jobs.
+    if: ${{ !contains((inputs.solo || github.event.head_commit.message), 'only:') || contains((inputs.solo || github.event.head_commit.message), 'only:windows') }}
+    name: Windows Server 2022
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    env:
+      CON_APPS: ${{ secrets.APPS_KEY != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apps privadas
+        if: env.CON_APPS == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/Web2Native_apps
+          ssh-key: ${{ secrets.APPS_KEY }}
+          path: privado
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Dependencias
+        run: pip install pywinauto pillow && npm i -g esbuild
+      - name: Compilar
+        run: set -o pipefail; mkdir -p out/internas; (cmake -B build/win -A x64 -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG -Zi -FS" -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG -Zi -FS" -DCMAKE_EXE_LINKER_FLAGS_RELEASE="-DEBUG -OPT:REF -OPT:ICF" && cmake --build build/win --config Release -j 4) 2>&1 | tee out/internas/build.log
+      - name: Núcleo (w2n_tests, solo CLI)
+        if: ${{ !cancelled() }}
+        run: set -o pipefail; mkdir -p out/internas; (cmake -B build/cli -A x64 -DW2N_CLI_ONLY=ON && cmake --build build/cli --config Release -j 4 && build/cli/Release/w2n_tests.exe) 2>&1 | tee out/internas/nucleo.log
+      - name: Windows App Runtime 1.6
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://aka.ms/windowsappsdk/1.6/1.6.241114003/windowsappruntimeinstall-x64.exe -OutFile war.exe
+          .\war.exe --quiet --force
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: Empaquetar
+        if: ${{ !cancelled() }}
+        run: bash .github/ci/callado.sh empaquetar bash -c '.github/ci/preparar.sh && .github/ci/empaquetar.sh build/win/Release/w2n.exe windows'
+      - name: OpenGL por software (Mesa)
+        # El runner no tiene GPU y su OpenGL es 1.1. Mesa llvmpipe es un controlador real que se carga desde la carpeta de cada app.
+        if: ${{ !cancelled() }}
+        run: |
+          curl -fsSL -o mesa.7z https://github.com/pal1000/mesa-dist-win/releases/download/25.0.1/mesa3d-25.0.1-release-msvc.7z
+          7z x mesa.7z -omesa -y > /dev/null; ls mesa/x64
+          for exe in dist/*/*/*.exe; do cp mesa/x64/opengl32.dll mesa/x64/libgallium_wgl.dll mesa/x64/dxil.dll "$(dirname "$exe")/" || true; done
+      - name: Guardar volcados si una app se cae
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $k = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps'; New-Item $k -Force | Out-Null; New-Item -ItemType Directory -Force C:\volcados | Out-Null
+          Set-ItemProperty $k DumpFolder 'C:\volcados' -Type ExpandString; Set-ItemProperty $k DumpType 1 -Type DWord
+          Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting' Disabled 0 -Type DWord; Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting' DontShowUI 1 -Type DWord
+      - name: Abrir y usar
+        if: ${{ !cancelled() }}
+        run: bash .github/ci/callado.sh recorrido .github/ci/todas.sh windows
+      - name: Pila de cada caída
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          New-Item -ItemType Directory -Force out/internas | Out-Null
+          $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'; $sym = "$pwd\build\win\Release;srv*C:\simbolos*https://msdl.microsoft.com/download/symbols"
+          Get-ChildItem C:\volcados -Filter *.dmp -ErrorAction SilentlyContinue | ForEach-Object { "== $($_.Name)"; & $cdb -z $_.FullName -y $sym -lines -c ".ecxr; kn 60; ~*kn 25; q" } | Out-File out/internas/volcados.log
+      - name: Errores del sistema
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out/internas | Out-Null
+          Get-WinEvent -FilterHashtable @{LogName='Application'; Level=2} -MaxEvents 40 -ErrorAction SilentlyContinue | Format-List TimeCreated,ProviderName,Message | Out-File out/internas/eventos.log
+      - name: Líneas de C++/WinRT con error
+        if: ${{ !cancelled() }}
+        run: |
+          python - > out/internas/lineas.log 2>&1 <<'PY'
+          import glob, re
+          for f in glob.glob("out/*/app.log"):
+              for m in re.finditer(r"\[(.+?):(\d+)\]\s*$", open(f, encoding="utf-8", errors="replace").read(), re.M):
+                  try: print(f, m[1], m[2], open(m[1], encoding="utf-8", errors="replace").read().split("\n")[int(m[2]) - 1].strip())
+                  except OSError as e: print(f, e)
+          PY
+      - name: Cifrar resultados
+        if: ${{ !cancelled() }}
+        run: bash .github/ci/cifrar.sh windows
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: windows, path: subir/windows.tar.gz.p7m, retention-days: 14 }
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: web-windows, path: subir/web/*.log, retention-days: 14, if-no-files-found: ignore }
+
+  macos:
+    # «only:<job>» en el commit o en «solo» ejecuta solo esos jobs.
+    if: ${{ !contains((inputs.solo || github.event.head_commit.message), 'only:') || contains((inputs.solo || github.event.head_commit.message), 'only:macos') }}
+    name: macOS 15
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      CON_APPS: ${{ secrets.APPS_KEY != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apps privadas
+        if: env.CON_APPS == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/Web2Native_apps
+          ssh-key: ${{ secrets.APPS_KEY }}
+          path: privado
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Dependencias
+        run: brew install cliclick && npm i -g esbuild
+      - name: Compilar
+        run: set -o pipefail; mkdir -p out/internas; (cmake -B build/mac && cmake --build build/mac -j4) 2>&1 | tee out/internas/build.log
+      - name: Empaquetar
+        if: ${{ !cancelled() }}
+        run: bash .github/ci/callado.sh empaquetar bash -c '.github/ci/preparar.sh && .github/ci/empaquetar.sh build/mac/w2n macos'
+      - name: Texto contra la tinta dibujada
+        if: ${{ !cancelled() }}
+        run: set -o pipefail; build/mac/w2n_apple_text | tee out/internas/texto.log
+      - name: Abrir y usar
+        if: ${{ !cancelled() }}
+        run: swiftc -O -o build/ax .github/ci/ax.swift && bash .github/ci/callado.sh recorrido .github/ci/todas.sh macos
+      - name: Informes de cierre
+        if: ${{ !cancelled() }}
+        run: mkdir -p out/internas; cp ~/Library/Logs/DiagnosticReports/* out/internas/ 2>/dev/null || true
+      - name: Cifrar resultados
+        if: ${{ !cancelled() }}
+        run: bash .github/ci/cifrar.sh macos
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: macos, path: subir/macos.tar.gz.p7m, retention-days: 14 }
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: web-macos, path: subir/web/*.log, retention-days: 14, if-no-files-found: ignore }
+
+  ios:
+    # «only:<job>» en el commit o en «solo» ejecuta solo esos jobs.
+    if: ${{ !contains((inputs.solo || github.event.head_commit.message), 'only:') || contains((inputs.solo || github.event.head_commit.message), 'only:ios') }}
+    name: iOS 18 (simulador)
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      CON_APPS: ${{ secrets.APPS_KEY != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apps privadas
+        if: env.CON_APPS == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/Web2Native_apps
+          ssh-key: ${{ secrets.APPS_KEY }}
+          path: privado
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Dependencias
+        run: brew install xcodegen && npm i -g esbuild
+      - name: Compilar
+        run: cmake -B build/mac && cmake --build build/mac --target w2n -j4
+      - name: Empaquetar
+        if: ${{ !cancelled() }}
+        run: bash .github/ci/callado.sh empaquetar bash -c '.github/ci/preparar.sh && .github/ci/empaquetar.sh build/mac/w2n ios'
+      - name: Compilar, abrir y usar
+        if: ${{ !cancelled() }}
+        run: bash .github/ci/callado.sh recorrido .github/ci/ios.sh
+      - name: Cifrar resultados
+        if: ${{ !cancelled() }}
+        run: bash .github/ci/cifrar.sh ios
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: ios, path: subir/ios.tar.gz.p7m, retention-days: 14 }
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: web-ios, path: subir/web/*.log, retention-days: 14, if-no-files-found: ignore }
+
+  android:
+    # «only:<job>» en el commit o en «solo» ejecuta solo esos jobs.
+    if: ${{ !contains((inputs.solo || github.event.head_commit.message), 'only:') || contains((inputs.solo || github.event.head_commit.message), 'only:android') }}
+    name: Android 14 (emulador)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CON_APPS: ${{ secrets.APPS_KEY != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apps privadas
+        if: env.CON_APPS == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/Web2Native_apps
+          ssh-key: ${{ secrets.APPS_KEY }}
+          path: privado
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.11.1", cache-disabled: true, add-job-summary: never }
+      - name: Dependencias
+        run: npm i -g esbuild
+      - name: Compilar la CLI
+        run: cmake -B build/linux && cmake --build build/linux -j4
+      - name: Empaquetar
+        run: bash .github/ci/callado.sh empaquetar bash -c '.github/ci/preparar.sh && .github/ci/empaquetar.sh build/linux/w2n android'
+      - name: Compilar APK
+        if: ${{ !cancelled() }}
+        run: bash .github/ci/callado.sh apk .github/ci/apk.sh
+      - name: Liberar disco para el emulador
+        if: ${{ !cancelled() }}
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          rm -rf dist/*/*-android/app/.cxx dist/*/*-android/app/build/intermediates
+          df -h /
+      - name: Activar KVM
+        if: ${{ !cancelled() }}
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Abrir y usar
+        if: ${{ !cancelled() }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: default
+          ram-size: 4096M
+          arch: x86_64
+          profile: pixel_6
+          disk-size: 4096M
+          script: bash .github/ci/callado.sh recorrido bash .github/ci/android.sh
+      - name: Cifrar resultados
+        if: ${{ !cancelled() }}
+        run: bash .github/ci/cifrar.sh android
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: android, path: subir/android.tar.gz.p7m, retention-days: 14 }
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: web-android, path: subir/web/*.log, retention-days: 14, if-no-files-found: ignore }
+
+  comparar:
+    name: tests/web de cada plataforma contra Chromium
+    needs: [linux, windows, macos, ios, android]
+    if: ${{ !cancelled() && (contains(needs.*.result, 'success') || contains(needs.*.result, 'failure')) }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/download-artifact@v4
+        with: { path: resultados, pattern: web-*, merge-multiple: true }
+      - name: Comparar
+        run: pip install playwright && playwright install --with-deps chromium && python .github/ci/comparar.py
