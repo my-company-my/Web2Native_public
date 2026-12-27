@@ -66,8 +66,15 @@ final class W2NBox extends ViewGroup {
     ViewGroup kids() { return kind == SCROLL ? content : this; }
 
     // ================================================================ medida y posición: el núcleo decide el tamaño
-    // Android trata como invisible lo que está dentro de una vista de tamaño 0 (tampoco lo lee TalkBack): una caja con hijos mide 1 px como mínimo.
-    int pw() { return Math.max(getChildCount() > 0 ? 1 : 0, st.px(x + w) - st.px(x)); } int ph() { return Math.max(getChildCount() > 0 ? 1 : 0, st.px(y + h) - st.px(y)); }
+    /** Tamaño CSS de la caja en píxeles: el que se dibuja, gira y recibe toques. */
+    int rw() { return Math.max(0, st.px(x + w) - st.px(x)); } int rh() { return Math.max(0, st.px(y + h) - st.px(y)); }
+    /** Tamaño de la vista. Android trata como invisible (TalkBack incluido) lo que sale de una vista de tamaño 0: esa caja mide lo que ocupan sus hijos. */
+    int pw() { return grown(rw(), true); } int ph() { return grown(rh(), false); }
+    private int grown(int v, boolean wide) {
+        if (v > 0 || getChildCount() == 0) return v;
+        int m = 1; if (inner == null && !style.clip) for (int i = 0; i < getChildCount(); i++) if (getChildAt(i) instanceof W2NBox) { W2NBox c = (W2NBox) getChildAt(i); m = Math.max(m, wide ? st.px(c.x) + c.pw() : st.px(c.y) + c.ph()); }
+        return m;
+    }
     private static int ex(int v) { return MeasureSpec.makeMeasureSpec(Math.max(0, v), MeasureSpec.EXACTLY); }
     int[] innerRect() {  // izquierda, arriba, ancho, alto
         int W = pw(), H = ph(); float[] b = style.border; if (kind == SCROLL) return new int[]{st.px(b[3]), st.px(b[0]), W - st.px(b[3]) - st.px(b[1]), H - st.px(b[0]) - st.px(b[2])};
@@ -89,11 +96,11 @@ final class W2NBox extends ViewGroup {
     }
     /** El núcleo entrega una matriz respecto al centro. Las de traslación, escala y rotación usan las propiedades de View. */
     private Matrix free;
-    private void applyTransform() { float[] m = style.m; setPivotX(pw() / 2f); setPivotY(ph() / 2f); setTranslationX(m[4] * st.d); setTranslationY(m[5] * st.d); double sx = Math.hypot(m[0], m[1]), rot = Math.atan2(m[1], m[0]), sy = Math.hypot(m[2], m[3]); boolean rigid = Math.abs(m[0] * m[2] + m[1] * m[3]) < 1e-4; if (m[0] * m[3] - m[1] * m[2] < 0) sy = -sy; free = null; if (rigid) { setScaleX((float) sx); setScaleY((float) sy); setRotation((float) Math.toDegrees(rot)); } else { setScaleX(1); setScaleY(1); setRotation(0); free = new Matrix(); free.setValues(new float[]{m[0], m[2], 0, m[1], m[3], 0, 0, 0, 1}); free.preTranslate(-pw() / 2f, -ph() / 2f); free.postTranslate(pw() / 2f, ph() / 2f); } }
+    private void applyTransform() { float[] m = style.m; setPivotX(rw() / 2f); setPivotY(rh() / 2f); setTranslationX(m[4] * st.d); setTranslationY(m[5] * st.d); double sx = Math.hypot(m[0], m[1]), rot = Math.atan2(m[1], m[0]), sy = Math.hypot(m[2], m[3]); boolean rigid = Math.abs(m[0] * m[2] + m[1] * m[3]) < 1e-4; if (m[0] * m[3] - m[1] * m[2] < 0) sy = -sy; free = null; if (rigid) { setScaleX((float) sx); setScaleY((float) sy); setRotation((float) Math.toDegrees(rot)); } else { setScaleX(1); setScaleY(1); setRotation(0); free = new Matrix(); free.setValues(new float[]{m[0], m[2], 0, m[1], m[3], 0, 0, 0, 1}); free.preTranslate(-pw() / 2f, -ph() / 2f); free.postTranslate(pw() / 2f, ph() / 2f); } }
 
     // ================================================================ dibujo
     @Override public void draw(Canvas c) { if (free == null && style.poly.length < 6) { super.draw(c); return; } c.save(); if (free != null) c.concat(free); if (style.poly.length >= 6) { float[] q = style.poly; android.graphics.Path k = new android.graphics.Path(); k.moveTo(q[0] * st.d, q[1] * st.d); for (int i = 2; i + 1 < q.length; i += 2) k.lineTo(q[i] * st.d, q[i + 1] * st.d); k.close(); c.clipPath(k); } super.draw(c); c.restore(); }
-    @Override protected void onDraw(Canvas c) { st.draw(c, style, new RectF(0, 0, getWidth(), getHeight())); if (bmp != null) { int[] r = innerRect(); pic.setFilterBitmap(!style.pixelated); c.drawBitmap(bmp, null, new RectF(r[0], r[1], r[0] + r[2], r[1] + r[3]), pic); } }
+    @Override protected void onDraw(Canvas c) { st.draw(c, style, new RectF(0, 0, rw(), rh())); if (bmp != null) { int[] r = innerRect(); pic.setFilterBitmap(!style.pixelated); c.drawBitmap(bmp, null, new RectF(r[0], r[1], r[0] + r[2], r[1] + r[3]), pic); } }
 
     // ================================================================ canvas: un Bitmap (2D, SVG, fondos) o un TextureView (WebGL)
     android.graphics.Bitmap bmp; private final android.graphics.Paint pic = new android.graphics.Paint(); private android.view.TextureView tv; private int gw, gh;
