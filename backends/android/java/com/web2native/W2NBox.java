@@ -72,7 +72,7 @@ final class W2NBox extends ViewGroup {
     int pw() { return grown(rw(), true); } int ph() { return grown(rh(), false); }
     private int grown(int v, boolean wide) {
         if (v > 0 || getChildCount() == 0) return v;
-        int m = 1; if (inner == null && !style.clip) for (int i = 0; i < getChildCount(); i++) if (getChildAt(i) instanceof W2NBox) { W2NBox c = (W2NBox) getChildAt(i); m = Math.max(m, wide ? st.px(c.x) + c.pw() : st.px(c.y) + c.ph()); }
+        int m = 1; if (kind != SCROLL && !style.clip) for (int i = 0; i < getChildCount(); i++) if (getChildAt(i) instanceof W2NBox) { W2NBox c = (W2NBox) getChildAt(i); m = Math.max(m, wide ? st.px(c.x) + c.pw() : st.px(c.y) + c.ph()); }
         return m;
     }
     private static int ex(int v) { return MeasureSpec.makeMeasureSpec(Math.max(0, v), MeasureSpec.EXACTLY); }
