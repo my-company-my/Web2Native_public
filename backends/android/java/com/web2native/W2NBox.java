@@ -78,7 +78,7 @@ final class W2NBox extends ViewGroup {
     private static int ex(int v) { return MeasureSpec.makeMeasureSpec(Math.max(0, v), MeasureSpec.EXACTLY); }
     int[] innerRect() {  // izquierda, arriba, ancho, alto
         int W = pw(), H = ph(); float[] b = style.border; if (kind == SCROLL) return new int[]{st.px(b[3]), st.px(b[0]), W - st.px(b[3]) - st.px(b[1]), H - st.px(b[0]) - st.px(b[2])};
-        if (kind == TEXT) { boolean free = text != null && !text.wrap && !text.ellipsis && (text.align == 0 || text.align == 1); return new int[]{0, 0, free ? Math.max(st.px(w), (int) st.natural(((TextView) inner).getText()) + 1) : st.px(w), H}; }
+        if (kind == TEXT) { boolean free = text != null && !text.wrap && !text.ellipsis && (text.align == 0 || text.align == 1); int o = inner.getPaddingTop(); return new int[]{0, -o, free ? Math.max(st.px(w), (int) st.natural(((TextView) inner).getText()) + 1) : st.px(w), H + 2 * o}; }
         if (kind == IMAGE || kind == CANVAS || (ctl != null && !ctl.natural && kind != BUTTON)) return new int[]{st.px(inset[3]), st.px(inset[0]), W - st.px(inset[1]) - st.px(inset[3]), H - st.px(inset[0]) - st.px(inset[2])}; return new int[]{0, 0, W, H};
     }
     void measureSelf() { measure(ex(pw()), ex(ph())); }
@@ -114,7 +114,7 @@ final class W2NBox extends ViewGroup {
     }
     @Override protected void dispatchDraw(Canvas c) { if (!style.clip) { super.dispatchDraw(c); return; } float[] b = style.border; float d = st.d; RectF in = new RectF(b[3] * d, b[0] * d, getWidth() - b[1] * d, getHeight() - b[2] * d); float[] r = new float[4]; for (int i = 0; i < 4; i++) r[i] = style.radius[i] - b[0]; c.save(); c.clipPath(st.rounded(in, r, 0)); super.dispatchDraw(c); c.restore(); }
 
-    void setText(Data.Text t) { text = t; TextView v = (TextView) inner; v.setTextIsSelectable(t.selectable); v.setGravity(t.align == 3 ? Gravity.CENTER_HORIZONTAL : t.align == 2 || t.align == 5 ? Gravity.END : Gravity.START); if (t.ellipsis && !t.wrap) { v.setMaxLines(1); v.setEllipsize(android.text.TextUtils.TruncateAt.END); } else { v.setMaxLines(Integer.MAX_VALUE); v.setEllipsize(null); } v.setText(st.spans(t), TextView.BufferType.SPANNABLE); requestLayout(); }
+    void setText(Data.Text t) { text = t; TextView v = (TextView) inner; v.setTextIsSelectable(t.selectable); v.setFallbackLineSpacing(Styler.fallbacks(t)); int o = st.overflow(t); v.setPadding(0, o, 0, o); v.setGravity(t.align == 3 ? Gravity.CENTER_HORIZONTAL : t.align == 2 || t.align == 5 ? Gravity.END : Gravity.START); if (t.ellipsis && !t.wrap) { v.setMaxLines(1); v.setEllipsize(android.text.TextUtils.TruncateAt.END); } else { v.setMaxLines(Integer.MAX_VALUE); v.setEllipsize(null); } v.setText(st.spans(t), TextView.BufferType.SPANNABLE); requestLayout(); }
     int hitText(float px, float py) { TextView v = (TextView) inner; Layout l = v.getLayout(); if (l == null) return -1; int X = st.px(px), Y = st.px(py); if (Y < 0 || Y >= l.getHeight()) return -1; int ln = l.getLineForVertical(Y); if (X < l.getLineLeft(ln) || X > l.getLineRight(ln)) return -1; int o = l.getOffsetForHorizontal(ln, X); if (o > 0 && l.getPrimaryHorizontal(o) > X) o--; Styler.RunSpan[] s = ((Spanned) v.getText()).getSpans(o, o, Styler.RunSpan.class); for (Styler.RunSpan q : s) if (((Spanned) v.getText()).getSpanEnd(q) > o) return q.index; return s.length > 0 ? s[s.length - 1].index : -1; }
     void setImage(byte[] b) { ((ImageView) inner).setImageBitmap(b.length == 0 ? null : BitmapFactory.decodeByteArray(b, 0, b.length)); }
 

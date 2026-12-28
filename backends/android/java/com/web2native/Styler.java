@@ -83,8 +83,16 @@ final class Styler {
     }
     TextPaint paint() { TextPaint p = new TextPaint(Paint.ANTI_ALIAS_FLAG); p.density = d; return p; }
     static Layout.Alignment align(int a) { return a == 3 ? Layout.Alignment.ALIGN_CENTER : a == 2 || a == 5 ? Layout.Alignment.ALIGN_OPPOSITE : Layout.Alignment.ALIGN_NORMAL; }
+    /** Con line-height: normal, la línea crece con las fuentes de respaldo (símbolos, emoji); con un valor fijo solo cuenta la fuente principal, como en CSS. Al medir y al dibujar debe ser igual. */
+    static boolean fallbacks(Data.Text t) { return t.lineHeight <= 0; }
+    /** Espacio que el dibujo puede ocupar arriba y abajo de la línea: line-height pequeño, símbolos altos o tonos apilados. TextView recorta lo que sale de su relleno. */
+    int overflow(Data.Text t) {
+        float m = 0;
+        for (Data.Run r : t.runs) { float k = 1.2f; for (int i = 0; i < r.text.length() && k < 2; i++) { char c = r.text.charAt(i); if (c >= 0x2000 && c != '\uFFFC' || c >= 0x590 && c < 0x1E00) k = 2; } m = Math.max(m, r.size * k - (t.lineHeight > 0 ? t.lineHeight : r.size * 1.2f)); }
+        return (int) Math.ceil(m / 2 * d);
+    }
     StaticLayout layout(CharSequence s, Data.Text t, int width) {
-        StaticLayout.Builder b = StaticLayout.Builder.obtain(s, 0, s.length(), paint(), Math.max(0, width)).setAlignment(align(t.align)).setIncludePad(false).setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE).setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE); if (t.ellipsis && !t.wrap) b.setMaxLines(1).setEllipsize(TextUtils.TruncateAt.END).setEllipsizedWidth(width); return b.build();
+        StaticLayout.Builder b = StaticLayout.Builder.obtain(s, 0, s.length(), paint(), Math.max(0, width)).setAlignment(align(t.align)).setIncludePad(false).setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE).setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE).setUseLineSpacingFromFallbacks(fallbacks(t)); if (t.ellipsis && !t.wrap) b.setMaxLines(1).setEllipsize(TextUtils.TruncateAt.END).setEllipsizedWidth(width); return b.build();
     }
     float natural(CharSequence s) { float w = 0; int a = 0; for (int i = 0; i <= s.length(); i++) if (i == s.length() || s.charAt(i) == '\n') { w = Math.max(w, Layout.getDesiredWidth(s, a, i, paint())); a = i + 1; } return (float) Math.ceil(w); }
     byte[] measure(float maxW, Data.Text t) {
