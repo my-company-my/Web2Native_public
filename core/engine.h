@@ -79,7 +79,7 @@ private:
     struct Mail { std::mutex m; std::vector<std::function<void()>> q; Backend* be = nullptr; void post(std::function<void()> f) { std::lock_guard<std::mutex> l(m); if (!be) return; q.push_back(std::move(f)); be->wake(); } }; std::shared_ptr<Mail> mail_ = std::make_shared<Mail>();  // sobrevive al motor: un hilo puede terminar después
     uint32_t nextToken_ = 1; std::set<std::string> picked_;
 
-    void warn(const std::string& w); void rebuildSheets(); void computeAll(); void computeNode(Node* n, const Style* parent);
+    void warn(const std::string& w); void rebuildSheets(); void invalidateStyleAttr(Node* n); uint64_t matchGen_ = 1; void computeAll(); void computeNode(Node* n, const Style* parent);
     Style cascade(Node* n, const Style* parent, PseudoEl pe, bool& any, bool* same = nullptr);  // same: queda en true si el resultado sería n->base, y entonces no se calcula
     void applyDecl(Style& s, const Style* parent, int prop, const Tokens& v, ParseCtx& c); bool substitute(const Tokens& in, const CustomProps* cp, Tokens& out, int depth);
     std::shared_ptr<Style> motionStyle(Node* n, std::shared_ptr<Style> base); void startTransitions(Node* n, const Style& oldBase, const Style& newBase); void flatten(Style& s); bool onlyPaint() const;

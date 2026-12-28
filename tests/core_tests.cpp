@@ -152,16 +152,19 @@ static void outline() {
 }
 // Los estilos que no cambian se reutilizan. Después de cada cambio al azar, el resultado debe ser igual al de calcular todo de nuevo.
 static void styleReuse() {
-    T t({{"index.html", "<style>:root{--c:red;--n:1px}.a{color:var(--c);font-size:1.5em}.a .b{padding:var(--n) 1em}.b{--n:3px;border:1px solid currentcolor}.b>i{all:inherit}.c{font-size:2rem;opacity:.5}.c+div{margin:inherit;width:50%}.d{--c:blue}.d::before{content:'x';color:var(--c)}[data-k='1']{width:inherit;letter-spacing:.1em}:nth-child(3){font-weight:bold}.e:empty{height:9px}.big{font-size:10px}html.r{font-size:20px}svg.a{fill:var(--c)}</style><div id=r></div>"}}, "");
+    // Selectores que miran el atributo style: del propio nodo, de un antecesor y de otros nodos.
+    for (std::string extra : {"", "div[style*=green]{padding-top:7px}", "[style*='20px'] .b{text-indent:3px}:is([style*=lime]) i{padding-left:2px}", "[style*=margin]+p{padding-left:5px}div:has(>[style*=green]){text-indent:6px}"}) {
+    T t({{"index.html", "<style>" + extra + ":root{--c:red;--n:1px}.a{color:var(--c);font-size:1.5em}.a .b{padding:var(--n) 1em}.b{--n:3px;border:1px solid currentcolor}.b>i{all:inherit}.c{font-size:2rem;opacity:.5}.c+div{margin:inherit;width:50%}.d{--c:blue}.d::before{content:'x';color:var(--c)}[data-k='1']{width:inherit;letter-spacing:.1em}:nth-child(3){font-weight:bold}.e:empty{height:9px}.big{font-size:10px}html.r{font-size:20px}svg.a{fill:var(--c)}</style><div id=r></div>"}}, "");
     t.js("const r=document.getElementById('r');let h='';for(let i=0;i<4;i++){h+='<div class=\"n\"><div class=\"n b\"><i class=n>t<b class=n>u</b></i></div><p class=n></p><svg class=n><rect class=n fill=red /></svg><button class=n>k</button><input class=n></div>'}r.innerHTML=h;globalThis.N=[document.documentElement,...document.querySelectorAll('.n')]"); t.e->flush();
     uint32_t s = 5; auto rnd = [&](int n) { s = s * 1103515245 + 12345; return int((s >> 8) % n); }; const char* cl[] = {"a", "b", "c", "d", "e", "big", "r"}; const char* st[] = {"", "color:green", "font-size:20px", "--c:lime", "margin:4px", "--n:5px;color:inherit", "width:40px;padding:inherit", "display:none"}; int wrong = 0;
     for (int i = 0; i < 300; i++) {
-        std::string el = "N[" + std::to_string(rnd(37)) + "]"; int k = rnd(5);
-        t.js(k == 0 ? el + ".classList.toggle('" + cl[rnd(7)] + "')" : k == 1 ? el + ".style.cssText='" + st[rnd(8)] + "'" : k == 2 ? el + ".setAttribute('data-k','" + std::to_string(rnd(3)) + "')" : k == 3 ? "const x=" + el + ",y=N[" + std::to_string(1 + rnd(36)) + "];if(x!==N[0]&&!x.contains(y)&&!y.contains(x)&&x.parentNode)x.parentNode.insertBefore(y,x)" : el + ".setAttribute('width','" + std::to_string(rnd(90)) + "')"); t.e->flush();
-        std::vector<Style> a; auto all = [&](auto f) { Document::each(t.e->doc.root, [&](Node* n) { if (!n->isText && n->base) f(n); }); }; all([&](Node* n) { a.push_back(*n->base); a.push_back(n->before ? *n->before : Style()); }); all([](Node* n) { n->baseKey.clear(); }); t.e->invalidate(); t.e->flush();
+        std::string el = "N[" + std::to_string(rnd(37)) + "]"; int k = rnd(6);
+        t.js(k == 0 ? el + ".classList.toggle('" + cl[rnd(7)] + "')" : k == 1 ? el + ".style.cssText='" + st[rnd(8)] + "'" : k == 2 ? el + ".setAttribute('data-k','" + std::to_string(rnd(3)) + "')" : k == 3 ? "const x=" + el + ",y=N[" + std::to_string(1 + rnd(36)) + "];if(x!==N[0]&&!x.contains(y)&&!y.contains(x)&&x.parentNode)x.parentNode.insertBefore(y,x)" : k == 4 ? "const q=" + el + ".firstChild;if(q&&q.nodeType==3)q.data=q.data?'':'z';else if(!q&&" + el + ".tagName=='P')" + el + ".append('w')" : el + ".setAttribute('width','" + std::to_string(rnd(90)) + "')"); t.e->flush();
+        std::vector<Style> a; auto all = [&](auto f) { Document::each(t.e->doc.root, [&](Node* n) { if (!n->isText && n->base) f(n); }); }; all([&](Node* n) { a.push_back(*n->base); a.push_back(n->before ? *n->before : Style()); }); all([](Node* n) { n->baseKey.clear(); n->match.reset(); }); t.e->invalidate(); t.e->flush();
         size_t j = 0; all([&](Node* n) { for (const Style& x : {*n->base, n->before ? *n->before : Style()}) { if (j >= a.size()) { wrong++; break; } for (auto& p : props()) wrong += !p.equal(x, a[j]); wrong += (x.custom ? *x.custom : CustomProps()) != (a[j].custom ? *a[j].custom : CustomProps()); j++; } }); wrong += j != a.size();
     }
-    CHECK(wrong == 0); if (wrong) std::cout << wrong << " diferencias\n";
+    CHECK(wrong == 0); if (wrong) std::cout << wrong << " diferencias (" << extra << ")\n";
+    }
     T r({{"index.html", "<style>html.r{font-size:20px}#x{font-size:10px}#y{width:2rem}</style><div id=x><div id=y>k</div></div>"}}, ""); r.js("document.documentElement.className='r'"); r.e->flush(); EQ(r.js("return getComputedStyle(document.getElementById('y')).width"), "40px");
 }
 int main(int c, char** v) {

@@ -89,10 +89,16 @@ final class W2NBox extends ViewGroup {
     private void scrolled() { if (moving) { moved = true; return; } host.action(vid, W2NHost.A_SCROLL, ((ViewGroup) inner).getChildAt(0).getScrollX() / st.d + "," + inner.getScrollY() / st.d, 0); }
     /** Los dos ejes son vistas distintas: se avisa una sola vez, con los dos ya puestos. */
     void scrollNow(int px, int py) { moving = true; moved = false; inner.scrollTo(0, py); ((ViewGroup) inner).getChildAt(0).scrollTo(px, 0); moving = false; if (moved) scrolled(); }
-    void setFrame(Data.Reader r) { x = r.f(); y = r.f(); w = r.f(); h = r.f(); for (int i = 0; i < 4; i++) inset[i] = r.f(); fitSlider(); applyTransform(); requestLayout(); if (getParent() != null) ((View) getParent()).requestLayout(); invalidate(); }
+    /** Una caja que solo cambia de lugar se mueve sin pedir otro pase de layout, que recorre todos sus antecesores. */
+    private boolean moveOnly(int ow, int oh, int tw, int th, float[] oi) {
+        android.view.ViewParent p = getParent(); if (!isLaidOut() || isLayoutRequested() || p == null || p.isLayoutRequested() || rw() != ow || rh() != oh || st.px(w) != tw || st.px(h) != th || !java.util.Arrays.equals(oi, inset)) return false; float dx = 0, dy = 0;
+        if (p instanceof Content) { W2NBox b = ((Content) p).box; dx = -b.style.border[3]; dy = -b.style.border[0]; } else if (p instanceof W2NBox) { W2NBox b = (W2NBox) p; if (b.rw() == 0 || b.rh() == 0) return false; } else if (p != host) return false;  // una caja de tamaño 0 mide lo que ocupan sus hijos
+        offsetLeftAndRight(st.px(x) + st.px(dx) - getLeft()); offsetTopAndBottom(st.px(y) + st.px(dy) - getTop()); return true;
+    }
+    void setFrame(Data.Reader r) { int ow = rw(), oh = rh(), tw = st.px(w), th = st.px(h); float[] oi = inset.clone(); x = r.f(); y = r.f(); w = r.f(); h = r.f(); for (int i = 0; i < 4; i++) inset[i] = r.f(); if (moveOnly(ow, oh, tw, th, oi)) return; fitSlider(); applyTransform(); requestLayout(); if (getParent() != null) ((View) getParent()).requestLayout(); invalidate(); }
     void setStyle(Data.Style s) {
-        style = s; setAlpha(s.opacity); setVisibility(s.visible ? VISIBLE : INVISIBLE); applyTransform(); if (kind == IMAGE) { ImageView.ScaleType[] f = {ImageView.ScaleType.FIT_XY, ImageView.ScaleType.FIT_CENTER, ImageView.ScaleType.CENTER_CROP, ImageView.ScaleType.CENTER, ImageView.ScaleType.CENTER_INSIDE}; ((ImageView) inner).setScaleType(f[s.fit]); }
-        View a = inner != null && kind != SCROLL ? inner : this; if (!s.label.isEmpty()) { a.setContentDescription(s.label); } if (s.role.equals("heading")) ViewCompat.setAccessibilityHeading(this, true); requestLayout(); invalidate();
+        boolean same = style.clip == s.clip && java.util.Arrays.equals(style.border, s.border); style = s; setAlpha(s.opacity); setVisibility(s.visible ? VISIBLE : INVISIBLE); applyTransform(); if (kind == IMAGE) { ImageView.ScaleType[] f = {ImageView.ScaleType.FIT_XY, ImageView.ScaleType.FIT_CENTER, ImageView.ScaleType.CENTER_CROP, ImageView.ScaleType.CENTER, ImageView.ScaleType.CENTER_INSIDE}; ((ImageView) inner).setScaleType(f[s.fit]); }
+        View a = inner != null && kind != SCROLL ? inner : this; if (!s.label.isEmpty()) { a.setContentDescription(s.label); } if (s.role.equals("heading")) ViewCompat.setAccessibilityHeading(this, true); if (!same) requestLayout(); invalidate();  // el color o la opacidad no cambian la medida
     }
     /** El núcleo entrega una matriz respecto al centro. Las de traslación, escala y rotación usan las propiedades de View. */
     private Matrix free;

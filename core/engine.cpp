@@ -15,7 +15,9 @@ Engine::Engine(Backend& b, std::shared_ptr<Resources> r, const Manifest& m) : be
 Engine::~Engine() { { std::lock_guard<std::mutex> l(mail_->m); mail_->be = nullptr; mail_->q.clear(); } workers_.clear(); audio_.reset(); gls_.clear(); canvas_.clear(); js_.reset(); }
 
 void Engine::warn(const std::string& w) { if (warnSet_.insert(w).second) { warnings_.push_back(w); be_.log("warn", "[css] " + w); } }
-void Engine::invalidate(bool styles) { dirty_ = true; styleDirty_ |= styles; if (!inFlush_ && !framePending_) { framePending_ = true; be_.requestFrame(); } }
+/** Cambió el atributo style de un nodo: las reglas que coinciden con los demás nodos no cambian, así que no hay que volver a buscarlas. */
+void Engine::invalidateStyleAttr(Node* n) { uint64_t g = matchGen_; if (index_.styleAttr == 2) Document::each(n, [](Node* k) { k->match.reset(); }); else if (index_.styleAttr == 1) n->match.reset(); else if (n->match) n->match->settled = false; invalidate(); if (index_.styleAttr < 3) matchGen_ = g; }
+void Engine::invalidate(bool styles) { matchGen_++; dirty_ = true; styleDirty_ |= styles; if (!inFlush_ && !framePending_) { framePending_ = true; be_.requestFrame(); } }
 
 // ================================================================ carga
 bool Engine::load(const std::string& page) {
@@ -83,15 +85,19 @@ void Engine::applyDecl(Style& s, const Style* parent, int prop, const Tokens& v,
     p.parse(s, v, c);
 }
 Style Engine::cascade(Node* n, const Style* parent, PseudoEl pe, bool& any, bool* same) {
-    struct M { int layer; uint32_t spec, order; const std::vector<Decl>* d; }; std::vector<M> ms;
+    uint64_t gen = matchGen_ << 20 | (indexGen_ & 0xFFFFF); if (!n->match) n->match = std::make_unique<MatchCache>(); MatchCache& mc = *n->match; if (mc.gen != gen) { mc.gen = gen; mc.done = 0; mc.settled = false; }
+    auto reusable = [&](const std::shared_ptr<Style>& from) { return n->base && from.get() == parent && (n->baseFrom == from || (from && n->baseFrom && !n->baseInherit && parent->sameInherited(*n->baseFrom))); };
+    if (same && mc.settled) { std::shared_ptr<Style> from = n->parent ? n->parent->style : nullptr; if (mc.rem == rem() && reusable(from)) { n->baseFrom = from; *same = true; any = true; return {}; } }
+    std::vector<MatchedRule>& found = mc.rules[(int)pe]; if (!(mc.done >> (int)pe & 1)) { mc.done |= 1 << (int)pe; found.clear(); std::vector<MatchedRule>& ms = found;
     auto look = [&](const std::vector<RuleIndex::Ref>& v) { for (auto& r : v) if (r.sel->pseudo == pe && matches(*r.sel, n)) ms.push_back({r.layer, r.sel->spec, r.order, &r.rule->decls}); };
     if (auto* a = n->attr("id")) if (auto it = index_.id.find(*a); it != index_.id.end()) look(it->second);
     if (auto* a = n->attr("class")) { size_t i = 0; while (i < a->size()) { size_t j = a->find_first_of(" \t\n\r\f", i); if (j == std::string::npos) j = a->size(); if (j > i) { std::string k = a->substr(i, j - i); bool dup = a->rfind(k, i ? i - 1 : 0) == 0 && i; (void)dup; if (auto it = index_.cls.find(k); it != index_.cls.end()) look(it->second); } i = j + 1; } }
-    if (auto it = index_.tag.find(n->tag); it != index_.tag.end()) look(it->second); look(index_.any);
+    if (auto it = index_.tag.find(n->tag); it != index_.tag.end()) look(it->second); look(index_.any); }
+    std::vector<MatchedRule> ms = found;
     if (same) {
         std::string k; auto put = [&](const auto& v) { k.append((const char*)&v, sizeof v); }; put(indexGen_); put(rem()); for (auto& m : ms) put(m.d); bool all = isSvgTag(n->tag); for (auto* t : {"img", "canvas", "video", "table", "td", "th", "button", "input", "select", "textarea"}) all |= n->tag == t;  // en estas etiquetas también cuentan otros atributos
         for (auto& a : n->attrs) if (all || a.first == "style") { put(a.first.size()); k += a.first; put(a.second.size()); k += a.second; } const std::shared_ptr<Style> from = n->parent ? n->parent->style : nullptr;
-        if (n->base && n->baseKey == k && from.get() == parent && (n->baseFrom == from || (from && n->baseFrom && !n->baseInherit && parent->sameInherited(*n->baseFrom)))) { n->baseFrom = from; *same = true; return {}; } n->baseKey = std::move(k); n->baseFrom = from; usedInherit_ = false;
+        mc.settled = true; mc.rem = rem(); if (n->baseKey == k && reusable(from)) { n->baseFrom = from; *same = true; return {}; } n->baseKey = std::move(k); n->baseFrom = from; usedInherit_ = false;
     }
     std::vector<Decl> inlineD; if (pe == PseudoEl::None) if (auto* a = n->attr("style"); a && !a->empty()) { std::vector<std::string> w; inlineD = parseDecls(*a, &w); for (auto& x : w) warn(x); ms.push_back({1 << 21, 0, UINT_MAX, &inlineD}); }
     if ((pe == PseudoEl::Before || pe == PseudoEl::After) && !ms.empty()) {  // sin content no hay pseudoelemento. Reglas como «*, ::before, ::after» de Tailwind coinciden con todos los nodos

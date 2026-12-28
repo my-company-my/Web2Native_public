@@ -304,16 +304,17 @@ bool evalMedia(const Tokens& t, const Env& env) {
 
 // ================================================================ índice
 void RuleIndex::build(const std::vector<const StyleSheet*>& sheets, const Env& env) {
-    id.clear(); cls.clear(); tag.clear(); any.clear(); usesHover = usesActive = usesFocus = false; uint32_t order = 0;
+    id.clear(); cls.clear(); tag.clear(); any.clear(); usesHover = usesActive = usesFocus = false; styleAttr = 0; uint32_t order = 0;
     // Prioridad de @layer: por orden de aparición. Lo que está directamente en una capa gana a sus subcapas.
     std::map<std::string, int> seen; std::map<std::vector<int>, int> rank; auto key = [&](const std::string& n) { std::vector<int> k; for (size_t i = 0;;) { size_t j = n.find('.', i); std::string p = n.substr(0, j); k.push_back(seen.emplace(p, (int)seen.size()).first->second); if (j == std::string::npos) break; i = j + 1; } k.push_back(1 << 30); return k; }; for (auto* sh : sheets) for (auto& l : sh->layers) rank[key(l)] = 0; int rk = 0; for (auto& r : rank) r.second = ++rk;
     std::function<void(const Selector&)> scan = [&](const Selector& s) { for (auto& c : s.chain) for (auto& p : c.parts) { usesHover |= p.k == Simple::Hover; usesActive |= p.k == Simple::Active; usesFocus |= p.k == Simple::Focus || p.k == Simple::FocusVisible || p.k == Simple::FocusWithin; for (auto& x : p.subs) scan(x); } };
+    std::function<void(const Selector&, int)> own = [&](const Selector& s, int level) { bool down = true; for (size_t i = s.chain.size(); i-- > 0;) { int l = i + 1 == s.chain.size() ? level : down ? std::max(level, 2) : 3; for (auto& p : s.chain[i].parts) { if (p.k == Simple::Attr && p.name == "style") styleAttr = std::max(styleAttr, l); for (auto& x : p.subs) own(x, p.k == Simple::Is || p.k == Simple::Where || p.k == Simple::Not ? l : 3); } down &= s.chain[i].comb != '+' && s.chain[i].comb != '~'; } };
     for (auto* sh : sheets) {
         std::vector<char> ok(sh->media.size()); for (size_t i = 0; i < ok.size(); i++) ok[i] = evalMedia(sh->media[i], env);
         for (auto& r : sh->rules) {
             order++; if (r.media >= 0 && !ok[r.media]) continue;
             for (auto& s : r.selectors) {
-                if (s.pseudo == PseudoEl::Unsupported) continue; scan(s); Ref ref{&r, &s, order, r.ua ? 0 : r.layer >= 0 ? rank[key(sh->layers[r.layer])] : 1 << 20}; const Simple *bi = nullptr, *bc = nullptr, *bt = nullptr;
+                if (s.pseudo == PseudoEl::Unsupported) continue; scan(s); own(s, 1); Ref ref{&r, &s, order, r.ua ? 0 : r.layer >= 0 ? rank[key(sh->layers[r.layer])] : 1 << 20}; const Simple *bi = nullptr, *bc = nullptr, *bt = nullptr;
                 for (auto& p : s.chain.back().parts) { if (p.k == Simple::Id) bi = &p; else if (p.k == Simple::Class) bc = &p; else if (p.k == Simple::Tag) bt = &p; }
                 (bi ? id[bi->name] : bc ? cls[bc->name] : bt ? tag[bt->name] : any).push_back(ref);
             }

@@ -5,6 +5,9 @@
 
 namespace w2n {
 
+struct Decl; struct MatchedRule { int layer; uint32_t spec, order; const std::vector<Decl>* d; };
+/** Reglas que coinciden con un nodo, por pseudoelemento. Valen mientras no cambien el DOM, los estados ni las hojas de estilo (gen). */
+struct MatchCache { uint64_t gen = 0; uint8_t done = 0; bool settled = false; float rem = 0; std::vector<MatchedRule> rules[4]; };  // settled: base ya se calculó con estas reglas y con los atributos actuales
 struct Node {
     uint32_t id = 0;
     bool isText = false, jsRef = false;
@@ -20,6 +23,7 @@ struct Node {
     // Estilo: base (cascada) y usado (con transiciones y animaciones).
     std::shared_ptr<Style> base, style, before, after;
     std::string baseKey; std::shared_ptr<Style> baseFrom; bool baseInherit = false;  // con qué se calculó base: reglas, atributos y estilo del padre. Si no cambian, base se reutiliza
+    std::unique_ptr<MatchCache> match;
     Color placeholder = Color::system(SysColor::Placeholder);
 
     const std::string* attr(std::string_view n) const { for (auto& a : attrs) if (a.first == n) return &a.second; return nullptr; }
@@ -107,7 +111,7 @@ struct RuleIndex {
     struct Ref { const Rule* rule; const Selector* sel; uint32_t order; int layer; };
     std::unordered_map<std::string, std::vector<Ref>> id, cls, tag;
     std::vector<Ref> any;
-    bool usesHover = false, usesActive = false, usesFocus = false;
+    bool usesHover = false, usesActive = false, usesFocus = false; int styleAttr = 0;  // selectores como [style*=…]: 0 no hay, 1 miran al propio nodo, 2 también a sus antecesores, 3 a cualquier otro
     void build(const std::vector<const StyleSheet*>& sheets, const Env& env);
 };
 std::string uaStylesheet(const Env& env);
