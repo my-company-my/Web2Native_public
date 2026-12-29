@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="es">
+<body onclick="log('body', event.type, this === document.body)">
+<button id="b" onclick="log('onclick', event.type, this.id); return false">b</button>
+<script>
+const log = (...a) => console.log("T " + a.map(x => typeof x === "string" ? x : JSON.stringify(x)).join(" "));
+var enLinea = function (a, b) { return a + b; }; log("en línea", enLinea(2, 3), String(this === window));
+</script>
+<script src="js/lenguaje.js"></script>
+<script type="module">
+import { suma, vivo, cambia } from "./js/modulo.js"; import * as todo from "./js/modulo.js"; import porDefecto from "./js/modulo.js";
+cambia(); log("módulo", suma(1, 2), vivo, Object.keys(todo), porDefecto.name, typeof this); const d = await import("./js/" + "dinamico.js"); log("import()", d.valor);
+document.getElementById("b").click();
+const w = new Worker("js/worker.js"); const r = await new Promise(f => { w.onmessage = e => f(e.data); w.onerror = e => f("ERROR " + e.message); w.postMessage({ n: 20 }); }); log("worker", r); w.terminate();
+const wm = new Worker(new URL("js/worker_modulo.js", location.href), { type: "module" }); const rm = await new Promise(f => { wm.onmessage = e => f(e.data); wm.onerror = e => f("ERROR " + e.message); wm.postMessage(3); }); log("worker de módulo", rm); wm.terminate();
+const c = new OfflineAudioContext(1, 256, 44100); await c.audioWorklet.addModule("js/worklet.js"); const nodo = new AudioWorkletNode(c, "medio"); nodo.connect(c.destination); const b = await c.startRendering(); log("worklet", b.getChannelData(0)[10], nodo.parameters.has("g"));
+log("async", await asincrono); log("fin");
+</script>
+</body>
+</html>

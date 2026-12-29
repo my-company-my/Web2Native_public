@@ -11,7 +11,7 @@
 namespace w2n {
 struct WebHost; class WorkerThread; class AudioHost;
 struct Manifest {
-    std::string name = "Web2Native", id = "com.web2native.app", version = "1.0.0", main = "index.html", js = "quickjs", title;
+    std::string name = "Web2Native", id = "com.web2native.app", version = "1.0.0", main = "index.html", js = "quickjs", title; bool jsAotOnly = false;  // solo en w2n package
     float width = 900, height = 640; std::vector<std::string> permissions;
     bool parse(std::string_view json, std::string& err);
     // name: "fs.read", "dialog"… scope: ruta o programa. Devuelve true si el manifiesto lo permite.

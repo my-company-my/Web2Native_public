@@ -21,6 +21,7 @@ private:
 };
 std::string sanitizeUtf8(const uint8_t* p, size_t n, bool* ok = nullptr);         // cambia lo no válido por U+FFFD
 bool inflateData(const std::string& format, const uint8_t* p, size_t n, std::string& out); std::string deflateData(const std::string& format, const uint8_t* p, size_t n);
+std::string sha256(const uint8_t* p, size_t n);
 bool base64Decode(std::string_view s, std::string& out); std::string base64Encode(const uint8_t* p, size_t n);
 double monotonicMs();
 std::string systemLanguage(); void setSystemLanguage(std::string tag);                // etiqueta BCP 47 («es-MX»). Android la entrega desde Java; en los demás sistemas se consulta. Se puede llamar desde cualquier hilo

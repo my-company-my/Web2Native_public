@@ -1,9 +1,12 @@
 // Web2Native — creación de proyectos y empaquetado.
 #include "package.h"
+#include "aot.h"
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
+#include <thread>
 #ifndef W2N_SOURCE_DIR
 #define W2N_SOURCE_DIR ""
 #endif
@@ -36,7 +39,36 @@ static bool copyTemplate(const fs::path& from, const fs::path& to, const std::ve
     std::error_code ec; if (!fs::is_directory(from, ec)) { err = "no se encontró la plantilla " + from.string() + ". Define W2N_HOME con la carpeta del código fuente de Web2Native"; return false; }
     for (auto& e : fs::recursive_directory_iterator(from, ec)) { if (!e.is_regular_file()) continue; std::ifstream f(e.path(), std::ios::binary); std::string s((std::istreambuf_iterator<char>(f)), {}); for (auto& v : vars) for (size_t p = 0; (p = s.find(v.first, p)) != std::string::npos; p += v.second.size()) s.replace(p, v.first.size(), v.second); if (!put(to / fs::relative(e.path(), from), s, err)) return false; } return true;
 }
-bool packageApp(Platform p, const Manifest& m, const std::string& pack, const std::string& out, const std::string& self, std::string& where, std::string& err) {
+static std::string quote(const std::string& s) {
+#ifdef _WIN32
+    return "\"" + s + "\"";
+#else
+    std::string q = "'"; for (char c : s) q += c == '\'' ? std::string("'\\''") : std::string(1, c); return q + "'";
+#endif
+}
+static int run(const std::string& cmd) {
+#ifdef _WIN32
+    return system(("\"" + cmd + "\"").c_str());  // cmd /c quita las comillas de los extremos
+#else
+    return system(cmd.c_str());
+#endif
+}
+// macOS y Windows: compila un ejecutable con el JavaScript de la app. La carpeta de compilación se conserva: la segunda vez solo se compila la app.
+static fs::path nativeRuntime(const AotCompiler& aot, bool only, std::string& err) {
+    std::error_code ec; fs::path src = fs::absolute(home(), ec), b = src / "build" / (only ? "app-aot-only" : "app-aot"), log = b / "w2n.log"; if (home().empty() || !fs::exists(src / "CMakeLists.txt", ec)) { err = "no encuentro el código de Web2Native. Indica su carpeta con la variable W2N_HOME"; return {}; }
+    fs::create_directories(b, ec); if (!aot.write((b / "aot").string(), err)) return {}; std::cerr << "Compilando el JavaScript a código máquina (la primera vez tarda unos minutos)…\n"; unsigned j = std::max(1u, std::thread::hardware_concurrency());
+    std::string to = " > " + quote(log.string()) + " 2>&1", c1 = "cmake -S " + quote(src.string()) + " -B " + quote(b.string()) + " -DCMAKE_BUILD_TYPE=Release -DW2N_AOT_DIR=" + quote((b / "aot").generic_string()) + to, c2 = "cmake --build " + quote(b.string()) + " --config Release --target w2n --parallel " + std::to_string(j) + to;
+    if (run(c1) || run(c2)) { err = "no se pudo compilar (hace falta CMake y un compilador de C++). Detalles: " + log.string(); return {}; }
+#ifdef _WIN32
+    const char* exe = "w2n.exe";
+#else
+    const char* exe = "w2n";
+#endif
+    for (fs::path r : {b / "Release" / exe, b / exe}) if (fs::exists(r, ec)) return r; err = "la compilación no creó " + std::string(exe); return {};
+}
+bool packageApp(Platform p, const Manifest& m, const std::string& pack, const std::string& out, const std::string& self, std::string& where, std::string& err, const AotCompiler* aot) {
+    bool only = aot && aot->exclusive(); auto desktop = [&](bool same, fs::path& rt) {  // false: error
+        if (!aot) return true; std::string e = "solo se puede compilar en la misma plataforma"; fs::path r = same ? nativeRuntime(*aot, only, e) : fs::path(); if (!r.empty()) { rt = r; return true; } if (only) { err = "--js-aot-only: " + e; return false; } std::cerr << "aviso: el JavaScript no va en código máquina: " << e << "\n"; return true; };
     bool apple = p == Platform::MacOS || p == Platform::IOS; if ((m.js == "jsc" && !apple) || (m.js == "v8" && apple)) { err = m.js == "jsc" ? "JavaScriptCore solo existe en macOS e iOS; usa --js system o v8" : "V8 no se usa en macOS ni iOS; usa --js system o jsc"; return false; }
     std::error_code ec; std::string n = safe(m.name); auto runtime = [&](const char* os, const char* file, bool same) -> fs::path { if (same) return self; for (fs::path base : {fs::path(self).parent_path(), home()}) { fs::path r = base / "runtimes" / os / file; if (fs::exists(r, ec)) return r; } return {}; };
     if (p == Platform::MacOS) {
@@ -45,7 +77,7 @@ bool packageApp(Platform p, const Manifest& m, const std::string& pack, const st
 #else
         bool same = false;
 #endif
-        fs::path rt = runtime("macos", "w2n", same); if (rt.empty()) { err = "falta el ejecutable de macOS. Compila w2n en un Mac o copia su ejecutable en runtimes/macos/w2n, junto a este programa"; return false; } fs::path app = fs::path(out) / (n + ".app"); fs::remove_all(app, ec); if (!put(app / "Contents/Info.plist", plist(m, false), err) || !put(app / "Contents/Resources/app.w2n", pack, err)) return false; fs::create_directories(app / "Contents/MacOS", ec); fs::copy_file(rt, app / "Contents/MacOS" / n, fs::copy_options::overwrite_existing, ec); if (ec) { err = "no se pudo copiar el ejecutable: " + ec.message(); return false; }
+        fs::path rt = runtime("macos", "w2n", same); if (rt.empty()) { err = "falta el ejecutable de macOS. Compila w2n en un Mac o copia su ejecutable en runtimes/macos/w2n, junto a este programa"; return false; } if (!desktop(same, rt)) return false; fs::path app = fs::path(out) / (n + ".app"); fs::remove_all(app, ec); if (!put(app / "Contents/Info.plist", plist(m, false), err) || !put(app / "Contents/Resources/app.w2n", pack, err)) return false; fs::create_directories(app / "Contents/MacOS", ec); fs::copy_file(rt, app / "Contents/MacOS" / n, fs::copy_options::overwrite_existing, ec); if (ec) { err = "no se pudo copiar el ejecutable: " + ec.message(); return false; }
 #ifdef __APPLE__
         std::string q; for (char c : app.string()) q += c == '\'' ? std::string("'\\''") : std::string(1, c); if (system(("codesign --force --sign - '" + q + "' 2>/dev/null").c_str())) { err = "codesign falló"; return false; }
 #endif
@@ -57,10 +89,11 @@ bool packageApp(Platform p, const Manifest& m, const std::string& pack, const st
 #else
         bool same = false;
 #endif
-        fs::path rt = runtime("windows", "w2n.exe", same); if (rt.empty()) { err = "falta el ejecutable de Windows. Compila w2n en Windows o copia su carpeta en runtimes/windows, junto a este programa"; return false; } fs::path d = fs::path(out) / n; if (!put(d / "app.w2n", pack, err)) return false;
+        fs::path rt = runtime("windows", "w2n.exe", same); if (rt.empty()) { err = "falta el ejecutable de Windows. Compila w2n en Windows o copia su carpeta en runtimes/windows, junto a este programa"; return false; } if (!desktop(same, rt)) return false; fs::path d = fs::path(out) / n; if (!put(d / "app.w2n", pack, err)) return false;
         for (auto& e : fs::directory_iterator(rt.parent_path(), ec)) { std::string x = lower(e.path().extension().string()); if (e.path() == rt) fs::copy_file(rt, d / (n + ".exe"), fs::copy_options::overwrite_existing, ec); else if (x == ".dll" || x == ".pri" || x == ".winmd") fs::copy_file(e.path(), d / e.path().filename(), fs::copy_options::overwrite_existing, ec); } if (ec) { err = "no se pudo copiar: " + ec.message(); return false; } if (!guiSubsystem(d / (n + ".exe"))) { err = "el ejecutable de Windows no es válido"; return false; } where = d.string(); return true;
     }
     fs::path src = home(); if (!fs::exists(src / "backends/android/template", ec)) { err = "no encuentro el código de Web2Native (hace falta para compilar iOS y Android). Indica su carpeta con la variable W2N_HOME"; return false; } std::string root = fs::absolute(src).generic_string(); std::vector<std::pair<std::string, std::string>> v = {{"@W2N_ROOT@", root}, {"@NAME@", xml(m.name)}, {"@TARGET@", n}, {"@ID@", m.id}, {"@VERSION@", m.version}, {"@JS_SYSTEM@", m.js == "quickjs" ? "OFF" : "ON"}}; fs::path d = fs::path(out) / (n + (p == Platform::IOS ? "-ios" : "-android"));
+    std::string gen = aot ? fs::absolute(d / "aot").generic_string() : ""; v.push_back({"@AOT_DIR@", gen}); v.push_back({"@AOT_ARG@", aot ? ", \"-DW2N_AOT_DIR=" + gen + "\"" : ""}); if (aot && !aot->write(gen, err)) return false;
     if (!copyTemplate(src / (p == Platform::IOS ? "backends/apple/ios_template" : "backends/android/template"), d, v, err)) return false; if (p == Platform::IOS) { if (!put(d / "Info.plist", plist(m, true), err) || !put(d / "app.w2n", pack, err)) return false; } else if (!put(d / "app/src/main/assets/app.w2n", pack, err)) return false; where = d.string(); return true;
 }
 }  // namespace w2n

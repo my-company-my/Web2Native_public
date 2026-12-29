@@ -26,6 +26,9 @@ public:
 // name: "quickjs", "jsc" o "v8". "system" elige jsc en Apple y v8 en Android/Windows. nullptr si no está compilado.
 std::unique_ptr<JsEngine> makeJsEngine(const std::string& name, JsNative fn, JsModuleLoader mods);
 std::string jsEnginesAvailable();
+// Guiones que w2n package compiló a código máquina (js/aot.h). El motor los encuentra por el hash del tipo y del texto.
+// tipo: 's' guion, 'm' módulo, 'f' función a partir de texto; en 'f', text empieza con los parámetros y '\n'.
+std::string aotKey(char kind, const std::string& text);
 std::unique_ptr<JsEngine> makeQuickJs(JsNative, JsModuleLoader);
 std::unique_ptr<JsEngine> makeJsc(JsNative, JsModuleLoader);
 std::unique_ptr<JsEngine> makeV8(JsNative, JsModuleLoader);

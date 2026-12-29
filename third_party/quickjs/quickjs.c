@@ -24,6 +24,11 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
  * THE SOFTWARE.
  */
+// Web2Native AOT. This file is read in three ways:
+//   normally:        the engine
+//   W2N_AOT_DEFS:    only types and small inline functions (generated C files)
+//   W2N_AOT_STEP:    only the cases of the interpreter switch (aot/aot_core.inc)
+#ifndef W2N_AOT_STEP
 #include <stdlib.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -47,6 +52,9 @@
 #include "quickjs.h"
 #include "libregexp.h"
 #include "dtoa.h"
+#ifdef W2N_AOT
+#include "aot/aot.h"
+#endif
 
 #if defined(EMSCRIPTEN) || defined(_MSC_VER)
 #define DIRECT_DISPATCH  0
@@ -95,9 +103,11 @@
 #define QJS_VERSION_STRING \
     STRINGIFY(QJS_VERSION_MAJOR) "." STRINGIFY(QJS_VERSION_MINOR) "." STRINGIFY(QJS_VERSION_PATCH) QJS_VERSION_SUFFIX
 
+#ifndef W2N_AOT_DEFS
 const char* JS_GetVersion(void) {
     return QJS_VERSION_STRING;
 }
+#endif
 
 #undef STRINFIGY_
 #undef STRINGIFY
@@ -444,6 +454,16 @@ struct JSRuntime {
     void *user_opaque;
     void *libc_opaque;
     JSRuntimeFinalizerState *finalizers;
+#ifdef W2N_AOT
+    /* the functions of a script are numbered in the order in which
+       JS_ReadObject() finishes them */
+    const JSAotEntry *aot_table;
+    int aot_table_len, aot_next;
+    const char *aot_source;
+    uint32_t aot_epoch; /* changes when the shape of a prototype changes */
+    JSAotReadFunc *aot_read_func;
+    void *aot_read_opaque;
+#endif
 };
 
 typedef struct JSStackFrame {
@@ -869,6 +889,45 @@ typedef enum JSFunctionKindEnum {
     JS_FUNC_ASYNC_GENERATOR = (JS_FUNC_GENERATOR | JS_FUNC_ASYNC),
 } JSFunctionKindEnum;
 
+#ifdef W2N_AOT
+/* cache of a property lookup. The shapes hold a reference, so they are
+   never modified in place while they are cached */
+typedef struct JSAotIC {
+    JSShape *shape; /* shape of the object, NULL if empty */
+    JSShape *nshape; /* new property: shape after it. Global variable:
+                        shape of global_obj if it is there. Or NULL */
+    JSObject *holder; /* prototype that has the property, NULL if it is an own
+                         property. Valid if epoch == rt->aot_epoch */
+    uint32_t epoch;
+    uint32_t idx; /* JS_AOT_ABSENT: no object of the chain has it */
+    uint16_t class_id;
+    uint8_t misses;
+} JSAotIC;
+#define JS_AOT_ABSENT UINT32_MAX
+
+/* state shared by JS_CallInternal() and the machine code */
+struct JSAotFrame {
+    JSStackFrame *sf;
+    struct JSFunctionBytecode *b;
+    JSVarRef **var_refs;
+    JSValue *local_buf, *var_buf, *arg_buf, *stack_buf, *sp;
+    uint8_t *pc;
+    int code;
+    JSObject *p;
+    JSValueConst this_obj, new_target;
+    int argc;
+    JSValueConst *argv;
+    JSValue ret_val;
+};
+
+enum {
+    JS_AOT_EXCEPTION, /* pc and sp as in the interpreter */
+    JS_AOT_DONE, /* return ret_val */
+    JS_AOT_GENERATOR, /* yield or await: suspend at pc */
+    JS_AOT_INTERPRET, /* go on in the interpreter at pc */
+};
+#endif
+
 typedef struct JSFunctionBytecode {
     JSGCObjectHeader header; /* must come first */
     uint8_t is_strict_mode : 1;
@@ -906,6 +965,13 @@ typedef struct JSFunctionBytecode {
     int pc2line_len;
     uint8_t *pc2line_buf;
     char *source;
+#ifdef W2N_AOT
+    JSAotFunc *aot_fn; /* machine code, NULL if the function is interpreted */
+    JSAotIC *aot_ic; /* inline caches, allocated at the first call */
+    int aot_ic_count;
+    const char *aot_source; /* not terminated. The owner is the caller of js_aot_bind() */
+    int aot_source_len;
+#endif
 } JSFunctionBytecode;
 
 typedef struct JSBoundFunction {
@@ -1703,10 +1769,12 @@ static JSValue __JS_NewShortBigInt(JSContext *ctx, int32_t d)
     return JS_MKVAL(JS_TAG_SHORT_BIG_INT, d);
 }
 
+#ifndef W2N_AOT_DEFS
 JSValue JS_NewNumber(JSContext *ctx, double d)
 {
     return js_number(d);
 }
+#endif
 
 static JSValue js_bool(bool v)
 {
@@ -1722,6 +1790,7 @@ static JSValue js_dup(JSValueConst v)
     return unsafe_unconst(v);
 }
 
+#ifndef W2N_AOT_DEFS
 JSValue JS_DupValue(JSContext *ctx, JSValueConst v)
 {
     return js_dup(v);
@@ -6040,6 +6109,10 @@ static inline JSShape *js_new_shape_nohash(JSContext *ctx, JSObject *proto,
     add_gc_object(rt, &sh->header, JS_GC_OBJ_TYPE_SHAPE);
     if (proto)
         js_dup(JS_MKPTR(JS_TAG_OBJECT, proto));
+#ifdef W2N_AOT
+    if (proto)
+        proto->is_prototype = true;
+#endif
     sh->proto = proto;
     // prop_hash_end() depends on prop_hash_mask
     sh->prop_hash_mask = hash_size - 1;
@@ -7677,6 +7750,17 @@ static void mark_children(JSRuntime *rt, JSGCObjectHeader *gp,
             }
             if (b->realm)
                 mark_func(rt, &b->realm->header);
+#ifdef W2N_AOT
+            if (b->aot_ic) {
+                for(i = 0; i < b->aot_ic_count; i++) {
+                    JSAotIC *ic = &b->aot_ic[i];
+                    if (ic->shape)
+                        mark_func(rt, &ic->shape->header);
+                    if (ic->nshape)
+                        mark_func(rt, &ic->nshape->header);
+                }
+            }
+#endif
         }
         break;
     case JS_GC_OBJ_TYPE_VAR_REF:
@@ -10568,6 +10652,25 @@ JSValue JS_GetPropertyStr(JSContext *ctx, JSValueConst this_obj,
     return ret;
 }
 
+#ifdef W2N_AOT
+/* a shape that is not hashed has only one object, but an inline cache can
+   have a reference to it */
+static int js_aot_own_shape(JSContext *ctx, JSObject *p, JSShapeProperty **pprs)
+{
+    JSShape *sh = p->shape, *new_sh;
+    if (likely(JS_REF_COUNT(sh) == 1))
+        return 0;
+    new_sh = js_clone_shape(ctx, sh);
+    if (!new_sh)
+        return -1;
+    if (pprs)
+        *pprs = &get_shape_prop(new_sh)[*pprs - get_shape_prop(sh)];
+    p->shape = new_sh;
+    js_free_shape(ctx->rt, sh);
+    return 0;
+}
+#endif
+
 /* Note: the property value is not initialized. Return NULL if memory
    error. */
 static JSProperty *add_property(JSContext *ctx,
@@ -10576,6 +10679,9 @@ static JSProperty *add_property(JSContext *ctx,
     JSShape *sh, *new_sh;
 
     if (unlikely(p->is_prototype)) {
+#ifdef W2N_AOT
+        ctx->rt->aot_epoch++;
+#endif
         /* track addition of small integer properties to
            Array.prototype and Object.prototype */
         if (unlikely((p == JS_VALUE_GET_OBJ(ctx->class_proto[JS_CLASS_ARRAY]) ||
@@ -10614,6 +10720,11 @@ static JSProperty *add_property(JSContext *ctx,
             p->shape = new_sh;
         }
     }
+#ifdef W2N_AOT
+    else if (js_aot_own_shape(ctx, p, NULL)) {
+        return NULL;
+    }
+#endif
     assert(JS_REF_COUNT(p->shape) == 1);
     if (add_shape_property(ctx, &p->shape, p, prop, prop_flags))
         return NULL;
@@ -11602,6 +11713,10 @@ static int js_shape_prepare_update(JSContext *ctx, JSObject *p,
     JSShape *sh;
     uint32_t idx = 0;    /* prevent warning */
 
+#ifdef W2N_AOT
+    if (p->is_prototype)
+        ctx->rt->aot_epoch++;
+#endif
     sh = p->shape;
     if (sh->is_hashed) {
         if (JS_REF_COUNT(sh) != 1) {
@@ -11620,6 +11735,11 @@ static int js_shape_prepare_update(JSContext *ctx, JSObject *p,
             sh->is_hashed = false;
         }
     }
+#ifdef W2N_AOT
+    else if (js_aot_own_shape(ctx, p, pprs)) {
+        return -1;
+    }
+#endif
     return 0;
 }
 
@@ -18257,6 +18377,7 @@ static void close_lexical_var(JSContext *ctx, JSFunctionBytecode *b,
 
 #define JS_CALL_FLAG_COPY_ARGV   (1 << 1)
 #define JS_CALL_FLAG_GENERATOR   (1 << 2)
+#define JS_CALL_FLAG_AOT         (1 << 4) /* func_obj is a JSAotFrame: go on in the interpreter */
 
 static JSValue js_call_c_function(JSContext *ctx, JSValueConst func_obj,
                                   JSValueConst this_obj,
@@ -18450,6 +18571,10 @@ static bool needs_backtrace(JSValue exc)
 }
 
 /* argv[] is modified if (flags & JS_CALL_FLAG_COPY_ARGV) = 0. */
+#ifdef W2N_AOT
+static int js_aot_alloc_ic(JSContext *ctx, JSFunctionBytecode *b);
+#endif
+
 static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                JSValueConst this_obj, JSValueConst new_target,
                                int argc, JSValueConst *argv, int flags)
@@ -18464,6 +18589,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
     JSValue *local_buf, *stack_buf, *var_buf, *arg_buf, *sp, ret_val, *pval;
     JSVarRef **var_refs;
     size_t alloca_size;
+#ifdef W2N_AOT
+    bool aot_off = false;
+#endif
 
 #ifdef ENABLE_DUMPS // JS_DUMP_BYTECODE_STEP
 #define DUMP_BYTECODE_OR_DONT(pc) \
@@ -18493,6 +18621,26 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
     if (js_poll_interrupts(caller_ctx))
         return JS_EXCEPTION;
     if (unlikely(JS_VALUE_GET_TAG(func_obj) != JS_TAG_OBJECT)) {
+#ifdef W2N_AOT
+        if (flags & JS_CALL_FLAG_AOT) {
+            JSAotFrame *f = JS_VALUE_GET_PTR(func_obj);
+            sf = f->sf;
+            p = f->p;
+            b = f->b;
+            ctx = b->realm;
+            var_refs = f->var_refs;
+            local_buf = f->local_buf;
+            arg_buf = f->arg_buf;
+            var_buf = f->var_buf;
+            stack_buf = f->stack_buf;
+            sp = f->sp;
+            pc = f->pc;
+            if (f->code == JS_AOT_EXCEPTION)
+                goto exception;
+            aot_off = true;
+            goto restart;
+        }
+#endif
         if (flags & JS_CALL_FLAG_GENERATOR) {
             JSAsyncFunctionState *s = JS_VALUE_GET_PTR(func_obj);
             /* func_obj get contains a pointer to JSFuncAsyncState */
@@ -18588,11 +18736,46 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
 #endif
 
  restart:
+#ifdef W2N_AOT
+    if (b->aot_fn && !aot_off) {
+        JSAotFrame af;
+        int code;
+        af.sf = sf;
+        af.b = b;
+        af.var_refs = var_refs;
+        af.var_buf = var_buf;
+        af.arg_buf = arg_buf;
+        af.stack_buf = stack_buf;
+        af.sp = sp;
+        af.pc = pc;
+        af.p = p;
+        af.this_obj = this_obj;
+        af.new_target = new_target;
+        af.argc = argc;
+        af.argv = argv;
+        if (unlikely(!b->aot_ic) && js_aot_alloc_ic(ctx, b))
+            goto exception;
+        code = b->aot_fn(ctx, &af);
+        sp = af.sp;
+        pc = af.pc;
+        ret_val = af.ret_val;
+        if (code == JS_AOT_DONE)
+            goto done;
+        if (code == JS_AOT_EXCEPTION)
+            goto exception;
+        if (code == JS_AOT_GENERATOR)
+            goto done_generator;
+        aot_off = true;
+    }
+#endif
     for(;;) {
         int call_argc;
         JSValue *call_argv;
 
         SWITCH(pc) {
+#endif // !W2N_AOT_DEFS
+#endif // !W2N_AOT_STEP
+#ifndef W2N_AOT_DEFS
         CASE(OP_push_i32):
             *sp++ = js_int32(get_u32(pc));
             pc += 4;
@@ -21331,6 +21514,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             JS_ThrowInternalError(ctx, "invalid opcode: pc=%u opcode=0x%02x",
                                   (int)(pc - b->byte_code_buf - 1), opcode);
             goto exception;
+#endif // !W2N_AOT_DEFS
+#if !defined(W2N_AOT_STEP) && !defined(W2N_AOT_DEFS)
         }
     }
  exception:
@@ -37783,6 +37968,15 @@ static void free_function_bytecode(JSRuntime *rt, JSFunctionBytecode *b)
     JS_FreeAtomRT(rt, b->filename);
     js_free_rt(rt, b->pc2line_buf);
     js_free_rt(rt, b->source);
+#ifdef W2N_AOT
+    if (b->aot_ic) {
+        for(i = 0; i < b->aot_ic_count; i++) {
+            js_free_shape_null(rt, b->aot_ic[i].shape);
+            js_free_shape_null(rt, b->aot_ic[i].nshape);
+        }
+        js_free_rt(rt, b->aot_ic);
+    }
+#endif
 
     remove_gc_object(&b->header);
     if (rt->gc_phase == JS_GC_PHASE_REMOVE_CYCLES && JS_REF_COUNT(b) != 0) {
@@ -40393,6 +40587,10 @@ static int BC_add_object_ref(BCReaderState *s, JSValue obj)
     return BC_add_object_ref1(s, JS_VALUE_GET_OBJ(obj));
 }
 
+#ifdef W2N_AOT
+static void js_aot_function_read(JSContext *ctx, JSFunctionBytecode *b);
+#endif
+
 static JSValue JS_ReadFunctionTag(BCReaderState *s)
 {
     JSContext *ctx = s->ctx;
@@ -40625,6 +40823,9 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
 
  nodebug:
     b->realm = JS_DupContext(ctx);
+#ifdef W2N_AOT
+    js_aot_function_read(ctx, b);
+#endif
     return obj;
 
  fail:
@@ -43420,6 +43621,10 @@ static JSValue js_function_toString(JSContext *ctx, JSValueConst this_val,
         /* `b->source` must be pure ASCII or UTF-8 encoded */
         if (b->source)
             return JS_NewStringLen(ctx, b->source, b->source_len);
+#ifdef W2N_AOT
+        if (b->aot_source)
+            return JS_NewStringLen(ctx, b->aot_source, b->aot_source_len);
+#endif
     }
     {
         JSValue name;
@@ -65814,6 +66019,11 @@ uintptr_t js_std_cmd(int cmd, ...) {
     return rv;
 }
 
+#ifdef W2N_AOT
+#include "aot/aot_core.inc"
+#endif
+
 #undef malloc
 #undef free
 #undef realloc
+#endif // !W2N_AOT_STEP && !W2N_AOT_DEFS

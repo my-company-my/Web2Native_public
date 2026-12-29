@@ -35,10 +35,12 @@ const emit = C.emit = (t, type, o, K = Event) => C.fire(t, new K(type, o));
 class AbortSignal extends EventTarget { constructor() { super(); this.aborted = false; this.reason = undefined; } throwIfAborted() { if (this.aborted) throw this.reason; } static abort(r) { const c = new AbortController(); c.abort(r); return c.signal; } static timeout(ms) { const c = new AbortController(); setTimeout(() => c.abort(new DOMException("tiempo agotado", "TimeoutError")), ms); return c.signal; } }
 on(AbortSignal.prototype, ["abort"]);
 class AbortController { constructor() { this.signal = new AbortSignal(); } abort(r) { const s = this.signal; if (s.aborted) return; s.aborted = true; s.reason = r ?? new DOMException("operación cancelada", "AbortError"); emit(s, "abort"); } }
+// Función a partir de texto. Si w2n package ya la compiló, no hace falta el analizador de JS.
+C.fn = (params, src) => G.__w2nfn?.(params, src) ?? new Function(params, src);
 // ---------------------------------------------------------------- temporizadores
 let nt = 1; const timers = new Map(); const later = (f, ms, a, rep) => { const id = nt++; ms = Math.max(rep ? 1 : 0, +ms || 0); timers.set(id, { f, ms, a, rep }); N("timer", id, ms); return id; };
 C.nextId = () => nt++; def({ setTimeout: (f, ms, ...a) => later(f, ms, a, false), setInterval: (f, ms, ...a) => later(f, ms, a, true), clearTimeout: id => { timers.delete(id); }, clearInterval: id => { timers.delete(id); } });
-G.__timer = id => { const t = timers.get(id); if (!t) return; if (t.rep) N("timer", id, t.ms); else timers.delete(id); (typeof t.f === "function" ? t.f : new Function(String(t.f)))(...t.a); };
+G.__timer = id => { const t = timers.get(id); if (!t) return; if (t.rep) N("timer", id, t.ms); else timers.delete(id); (typeof t.f === "function" ? t.f : C.fn("", String(t.f)))(...t.a); };
 if (!G.queueMicrotask) def({ queueMicrotask: f => { Promise.resolve().then(f).catch(report); } });
 // Tareas inmediatas (MessageChannel): una sola llamada nativa por tanda.
 let tasks = []; const task = C.task = f => { if (tasks.push(f) === 1) later(() => { const q = tasks; tasks = []; for (const f of q) try { f(); } catch (x) { report(x); } }, 0, [], false); };

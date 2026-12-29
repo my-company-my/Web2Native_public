@@ -1,0 +1,64 @@
+T en línea 5 true
+T operador + -23394798
+T operador - -1573136297
+T operador * -1635488507
+T operador / 1113536358
+T operador % -27429798
+T operador ** 298061310
+T operador << 20276796
+T operador >> -288189977
+T operador >>> 807984151
+T operador & -79653078
+T operador | -1977746708
+T operador ^ 421416674
+T operador < 632398517
+T operador <= 512324251
+T operador > -821774201
+T operador >= -126568547
+T operador == 1235376879
+T operador != 775479359
+T operador === -1385655875
+T operador !== -610513787
+T operador ?? -1916505820
+T operador && -411665644
+T operador ~-+! 1661054936
+T operador ++ 992460106
+T operador += -1563273519
+T bucle con enteros que pasan a doble 2148084385
+T bucle con doble -155967.08344456056
+T arreglos [321,8,[1,1,2,3,5,9,null,null],true]
+T arreglos tipados [[0,1.5,3,4.5,6,7.5,9,10.5],[44,255,0,0],[255,0],true,false]
+T clases ["BA3",8,5,2,true,["x","k"]]
+T prototipos que cambian 1111111111122222222223333333333444444444
+T un prototipo que gana una propiedad ["undefined","undefined","undefined","1","1","2"]
+T un setter que aparece en el prototipo [true,true,true,true,5,false,5,false]
+T objetos congelados lanza TypeError: object is not extensible
+T propiedades borradas k1,1,k3,3,k5,5,k7,7,k9,9,k11,11,k13,13,k15,15,k17,17,k19,19,k21,21,k23,23,k25,25,k27,27,k29,29,k0,x
+T accesores y literales [1,2,2,3,4,3]
+T cierres [[1,3,5],[3,3,3]]
+T arguments [[1,2,[],1],[1,3,[4,5],4],9,1]
+T desestructurar [1,5,{"x":2,"y":3},{"z":4},"a","c",["d","e"],2,1]
+T try, catch y finally t0,f,t1,f,t2,f,sale,t0,f,t1,f,ret,t0,f,t1,x,f,t2,f,sale,t0,f,t1,f,t2,f,sale,t0,f,sale,t0,f,fin
+T etiquetas y switch cuud
+T generadores [["cierra",1,5,6,{"value":9,"done":true},3,"cierra","cierra"],7]
+T iteradores propios [[0,1,2,3,"return","return"],0,1,3,2,["a","ñ","𝒳"]]
+T un arreglo que cambia durante for-of [1,2,4]
+T Array.prototype[Symbol.iterator] cambiado ["otro"]
+T plantillas y regexp ["a|\\n|1,2","x1,2","a<1>b<22>","2024"]
+T BigInt ["8841761993739701954543616000000","-276305062304365686079488000000","bigint"]
+T errores ["TypeError: cannot read property 'x' of null","TypeError: cannot set property 'y' of undefined","ReferenceError: noExiste is not defined","TypeError: 'c' is read-only","ReferenceError: t is not initialized","TypeError: not a function","RangeError: r","ReferenceError: this is not initialized","TypeError: empty array"]
+T desborde de pila ["RangeError",true]
+T pila del error ["at interna (js/lenguaje.js:30:65)","at externa (js/lenguaje.js:30:104)"]
+T with 5
+T eval directo e indirecto [4,"undefined",8]
+T toString ["function  rara ( a,b ) { /* comentario */ return a }","x => x * 2","class Q { m() { } }","m() { return 1; }"]
+T recolector 29999
+T módulo 3 2 ["cambia","default","suma","vivo"] Nombre undefined
+T import() 42
+T onclick click b
+T body click true
+T worker {"fib":6765,"window":"undefined"}
+T worker de módulo 7
+T worklet 0.5 true
+T async [1,"mal","f",0,1,2,[1,2],"rejected"]
+T fin

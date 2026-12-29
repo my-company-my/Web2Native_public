@@ -1,5 +1,6 @@
 {
   "scene": [],
   "transform": [["click", "Pulsa"], ["click", "Pulsado 1"], ["click", "Gira"], ["click", "Girado 1"]],
+  "aot": [],
   "web": []
 }

@@ -1,22 +1,36 @@
 // Web2Native — adaptador de QuickJS (motor predeterminado en todas las plataformas).
 #include <cstring>
+#include <deque>
 #include "../core/js.h"
+#include "../core/webhost.h"
 extern "C" {
 #include "../third_party/quickjs/quickjs.h"
+#include "../third_party/quickjs/aot/aot.h"
 }
+#include "aot.h"
+#ifdef W2N_AOT_APP
+extern "C" const W2nAotUnit w2n_aot_units[]; extern "C" const unsigned w2n_aot_count;
+#endif
 namespace w2n {
+std::string aotKey(char kind, const std::string& text) { std::string t = kind + text, d = sha256((const uint8_t*)t.data(), t.size()), r; for (int i = 0; i < 16; i++) { char h[3]; snprintf(h, 3, "%02x", (unsigned char)d[i]); r += h; } return r; }
 class QuickJs : public JsEngine {
 public:
     QuickJs(JsNative f, JsModuleLoader m) : fn(std::move(f)), mods(std::move(m)) {
         rt = JS_NewRuntime(); JS_SetMaxStackSize(rt, 1024 * 1024); ctx = JS_NewContext(rt); JS_SetContextOpaque(ctx, this);
         JS_SetModuleLoaderFunc(rt, &QuickJs::normalize, &QuickJs::loadModule, this);
         JS_SetHostPromiseRejectionTracker(rt, [](JSContext* c, JSValueConst p, JSValueConst reason, bool handled, void* o) { auto* s = (QuickJs*)o; if (!handled) s->rejected.push_back({JS_VALUE_GET_PTR(p), s->describe(JS_DupValue(c, reason))}); else for (size_t i = 0; i < s->rejected.size(); i++) if (s->rejected[i].first == JS_VALUE_GET_PTR(p)) { s->rejected.erase(s->rejected.begin() + i); break; } }, this);
-        JSValue g = JS_GetGlobalObject(ctx); JS_SetPropertyStr(ctx, g, "__w2n", JS_NewCFunction(ctx, &QuickJs::native, "__w2n", 1)); JS_FreeValue(ctx, g);
+        JSValue g = JS_GetGlobalObject(ctx); JS_SetPropertyStr(ctx, g, "__w2n", JS_NewCFunction(ctx, &QuickJs::native, "__w2n", 1)); JS_SetPropertyStr(ctx, g, "__w2nfn", JS_NewCFunction(ctx, &QuickJs::function, "__w2nfn", 2)); JS_FreeValue(ctx, g);
     }
     ~QuickJs() override { JS_FreeContext(ctx); JS_FreeRuntime(rt); }
     const char* name() const override { return "quickjs"; }
     bool eval(const std::string& src, const std::string& file, bool module, std::string& err) override {
-        JSValue r = JS_Eval(ctx, src.c_str(), src.size(), file.c_str(), module ? JS_EVAL_TYPE_MODULE : JS_EVAL_TYPE_GLOBAL);
+        JSValue r;
+        if (load(module ? 'm' : 's', src, src, file, r)) { if (!JS_IsException(r) && module && JS_ResolveModule(ctx, r) < 0) { JS_FreeValue(ctx, r); r = JS_EXCEPTION; } if (!JS_IsException(r)) r = JS_EvalFunction(ctx, r); }
+#ifdef W2N_JS_AOT_ONLY
+        else { err = notCompiled(file); return false; }
+#else
+        else r = JS_Eval(ctx, src.c_str(), src.size(), file.c_str(), module ? JS_EVAL_TYPE_MODULE : JS_EVAL_TYPE_GLOBAL);
+#endif
         if (JS_IsException(r)) { err = describe(JS_GetException(ctx)); return false; }
         if (module && JS_PromiseState(ctx, r) == JS_PROMISE_REJECTED) { err = describe(JS_PromiseResult(ctx, r)); rejected.clear(); JS_FreeValue(ctx, r); return false; }
         JS_FreeValue(ctx, r); return true;
@@ -28,6 +42,31 @@ public:
     }
     void runJobs(std::string& err) override { JSContext* c; int n; while ((n = JS_ExecutePendingJob(rt, &c)) != 0) if (n < 0) err = describe(JS_GetException(c)); for (auto& r : rejected) err += (err.empty() ? "" : "\n") + r.second; rejected.clear(); }
 private:
+    std::deque<std::string> texts;  // Function.prototype.toString() lee de aquí el texto de las funciones compiladas
+    static bool internal(const std::string& f) { return f == "w2n:common" || f == "w2n:runtime" || f == "w2n:media"; }
+    // Carga un guion compilado con anticipación. text: el que se busca; src: el que ven las funciones con toString(). false: no está.
+    bool load(char kind, const std::string& text, const std::string& src, const std::string& file, JSValue& out) {
+#ifdef W2N_AOT_APP
+        std::string k = aotKey(kind, internal(file) ? file : text); const W2nAotUnit* u = nullptr; for (unsigned i = 0; i < w2n_aot_count && !u; i++) if (k == w2n_aot_units[i].key) u = &w2n_aot_units[i]; if (!u) return false; const char* t = nullptr;
+#ifndef W2N_JS_AOT_ONLY
+        if (!internal(file)) { texts.push_back(src); t = texts.back().c_str(); }
+#endif
+        js_aot_bind(rt, u->table, u->count, t); out = JS_ReadObject(ctx, (const uint8_t*)u->code, u->size, JS_READ_OBJ_BYTECODE); js_aot_bind(rt, nullptr, 0, nullptr);
+        if (kind == 'm' && !JS_IsException(out) && js_aot_set_module_name(ctx, (JSModuleDef*)JS_VALUE_GET_PTR(out), file.c_str())) { JS_FreeValue(ctx, out); out = JS_EXCEPTION; } return true;
+#else
+        return false;
+#endif
+    }
+    static std::string notCompiled(const std::string& what) { return "la app se compiló con --js-aot-only y no puede ejecutar JavaScript que no estaba en el paquete: " + what; }
+    static JSValue function(JSContext* c, JSValueConst, int argc, JSValueConst* argv) {
+        auto* s = (QuickJs*)JS_GetContextOpaque(c); if (argc < 2) return JS_UNDEFINED; std::string p[2]; for (int i = 0; i < 2; i++) { size_t n; const char* t = JS_ToCStringLen(c, &n, argv[i]); if (!t) return JS_EXCEPTION; p[i].assign(t, n); JS_FreeCString(c, t); }
+        JSValue r; if (s->load('f', p[0] + "\n" + p[1], aotFunction(p[0], p[1]), "", r)) return JS_IsException(r) ? r : JS_EvalFunction(c, r);
+#ifdef W2N_JS_AOT_ONLY
+        return JS_ThrowTypeError(c, "%s", notCompiled(p[1].substr(0, 80)).c_str());
+#else
+        return JS_UNDEFINED;
+#endif
+    }
     JSRuntime* rt; JSContext* ctx; JsNative fn; JsModuleLoader mods; std::vector<std::pair<void*, std::string>> rejected;
     JSValue to(const JsVal& v) { if (auto* b = std::get_if<bool>(&v)) return JS_NewBool(ctx, *b); if (auto* d = std::get_if<double>(&v)) return JS_NewNumber(ctx, *d); if (auto* s = std::get_if<std::string>(&v)) return JS_NewStringLen(ctx, s->data(), s->size()); if (auto* y = std::get_if<Bytes>(&v)) return JS_NewArrayBufferCopy(ctx, y->data ? y->data : (const uint8_t*)"", y->size); return JS_UNDEFINED; }
     JsVal from(JSValueConst v) { if (JS_IsBool(v)) return (bool)JS_ToBool(ctx, v); if (JS_IsNumber(v)) { double d; JS_ToFloat64(ctx, &d, v); return d; } if (JS_IsString(v)) { size_t n; const char* s = JS_ToCStringLen(ctx, &n, v); std::string r(s ? s : "", s ? n : 0); JS_FreeCString(ctx, s); return r; }
@@ -44,7 +83,15 @@ private:
         std::string b = base, n = name, p; if (n[0] == '.') { std::string d = b.substr(0, b.rfind('/') == std::string::npos ? 0 : b.rfind('/') + 1) + n; std::vector<std::string> o; size_t i = 0; while (i <= d.size()) { size_t j = d.find('/', i); if (j == std::string::npos) j = d.size(); std::string k = d.substr(i, j - i); if (k == "..") { if (!o.empty()) o.pop_back(); } else if (!k.empty() && k != ".") o.push_back(k); i = j + 1; } for (auto& k : o) p += (p.empty() ? "" : "/") + k; } else p = n[0] == '/' ? n.substr(1) : n; return js_strdup(c, p.c_str());
     }
     static JSModuleDef* loadModule(JSContext* c, const char* name, void* o) {
-        auto* s = (QuickJs*)o; std::string src; if (!s->mods(name, src)) { JS_ThrowReferenceError(c, "no se encontró el módulo '%s'", name); return nullptr; } JSValue v = JS_Eval(c, src.c_str(), src.size(), name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY); if (JS_IsException(v)) return nullptr; auto* m = (JSModuleDef*)JS_VALUE_GET_PTR(v); JS_FreeValue(c, v); return m;
+        auto* s = (QuickJs*)o; std::string src; if (!s->mods(name, src)) { JS_ThrowReferenceError(c, "no se encontró el módulo '%s'", name); return nullptr; } JSValue v;
+        if (!s->load('m', src, src, name, v)) {
+#ifdef W2N_JS_AOT_ONLY
+            JS_ThrowTypeError(c, "%s", notCompiled(name).c_str()); return nullptr;
+#else
+            v = JS_Eval(c, src.c_str(), src.size(), name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+#endif
+        }
+        if (JS_IsException(v)) return nullptr; auto* m = (JSModuleDef*)JS_VALUE_GET_PTR(v); JS_FreeValue(c, v); return m;
     }
 };
 std::unique_ptr<JsEngine> makeQuickJs(JsNative f, JsModuleLoader m) { return std::make_unique<QuickJs>(std::move(f), std::move(m)); }

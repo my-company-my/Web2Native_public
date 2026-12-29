@@ -51,7 +51,7 @@ std::shared_ptr<Resources> openDir(const std::string& d) { return std::make_shar
 // ================================================================ manifiesto
 bool Manifest::parse(std::string_view t, std::string& err) {
     Json j; if (!Json::parse(t, j) || j.k != Json::Obj) { err = "w2n.json no es JSON válido"; return false; }
-    name = j["name"].str(name); id = j["id"].str(id); version = j["version"].str(version); main = j["main"].str(main); js = j["js"].str(js); const Json& w = j["window"]; title = w["title"].str(); width = (float)w["width"].num(width); height = (float)w["height"].num(height);
+    name = j["name"].str(name); id = j["id"].str(id); version = j["version"].str(version); main = j["main"].str(main); js = j["js"].str(js); jsAotOnly = j["jsAotOnly"].boolean(jsAotOnly); const Json& w = j["window"]; title = w["title"].str(); width = (float)w["width"].num(width); height = (float)w["height"].num(height);
     static const char* known[] = {"fs.read", "fs.write", "dialog", "window", "menu", "notification", "clipboard", "process", "external"}; permissions.clear();
     for (auto& p : j["permissions"].a) { std::string s = p.str(), b = s.substr(0, s.find(':')); if (std::find_if(std::begin(known), std::end(known), [&](const char* k) { return b == k; }) == std::end(known)) { err = "permiso desconocido: \"" + s + "\""; return false; } permissions.push_back(s); }
     for (char c : id) if (!isalnum((unsigned char)c) && c != '.' && c != '-') { err = "id inválido: usa solo letras, números, puntos y guiones"; return false; } if (name.empty() || name.find_first_of("/\\<>\"") != std::string::npos) { err = "name inválido"; return false; } return true;

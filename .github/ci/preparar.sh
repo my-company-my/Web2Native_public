@@ -7,6 +7,7 @@ rm -rf build/apps && mkdir -p build/apps
 # Las pruebas internas que son apps: se empaquetan igual que las demás.
 cp -R tests/scene build/apps/scene
 cp -R tests/web build/apps/web
+cp -R tests/aot build/apps/aot
 cp -R tests/transform build/apps/transform
 printf '{ "name": "Transforms", "id": "com.web2native.transforms", "version": "1.0.0", "main": "index.html", "window": { "width": 380, "height": 440 } }\n' > build/apps/transform/w2n.json
 printf '{ "name": "Escena", "id": "com.web2native.escena", "version": "1.0.0", "main": "index.html", "window": { "width": 420, "height": 440 } }\n' > build/apps/scene/w2n.json

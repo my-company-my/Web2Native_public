@@ -30,7 +30,7 @@ class FocusEvent extends UIEvent { constructor(t, o = {}) { super(t, o); this.re
 class SubmitEvent extends Event { constructor(t, o = {}) { super(t, o); this.submitter = o.submitter ?? null; } }
 class Touch { constructor(o) { Object.assign(this, o); this.pageX = this.clientX + G.scrollX; this.pageY = this.clientY + G.scrollY; this.screenX = this.clientX; this.screenY = this.clientY; this.radiusX = this.radiusY = 1; this.force = 1; } }
 class TouchEvent extends UIEvent { constructor(t, o = {}) { super(t, o); mods(this, o); this.touches = o.touches ?? []; this.targetTouches = o.targetTouches ?? []; this.changedTouches = o.changedTouches ?? []; } }
-C.inline = (t, type) => { if (!(t instanceof Element)) return; const src = N("attr", t[S], "on" + type); return src ? new Function("event", src) : undefined; };
+C.inline = (t, type) => { if (!(t instanceof Element)) return; const src = N("attr", t[S], "on" + type); return src ? C.fn("event", src) : undefined; };
 const fire = C.fire = (target, e) => {
   e.target = target; const path = []; if (target instanceof Node) { for (let n = target.parentNode; n; n = n.parentNode) path.push(n); if (target === document || path.at(-1) === document) path.push(G); } e._path = [target, ...path]; const prev = G.event; Object.defineProperty(G, "event", { value: e, configurable: true, writable: true });
   e.eventPhase = 1; for (let i = path.length; i-- && !e._stop;) run(path[i], e, true); e.eventPhase = 2; if (!e._stop) run(target, e, false, true); e.eventPhase = 3; if (e.bubbles) for (const n of path) { if (e._stop) break; run(n, e, false); } e.eventPhase = 0; e.currentTarget = null; Object.defineProperty(G, "event", { value: prev, configurable: true, writable: true }); return !e.defaultPrevented;

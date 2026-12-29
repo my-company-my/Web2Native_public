@@ -16,6 +16,7 @@ w2n run mi-app                         # abre los archivos sin compilar
 w2n check mi-app                       # lista el CSS que no se soporta
 w2n compile mi-app -o app.w2n          # genera el binario
 w2n package mi-app --target macos      # macos, ios, android o windows
+w2n package mi-app --js-aot-only       # sin compilador de JavaScript dentro de la app
 w2n export mi-app --to storyboard      # storyboard, storyboard-runtime, android-xml, xaml, swiftui
 ```
 
@@ -79,6 +80,23 @@ Si mueves el código, indica su carpeta con `W2N_HOME`: los proyectos de iOS y A
 El motor es QuickJS-ng en todas las plataformas. Con `--js system` (o `"js": "system"` en `w2n.json`) se usa JavaScriptCore en macOS e iOS, y V8 en Android y Windows.
 WebAssembly solo existe con `--js system`. Con QuickJS, la consola muestra un aviso.
 La CLI de escritorio debe compilarse con `-DW2N_SYSTEM_JS=ON`. V8 necesita además `-DW2N_V8_DIR=<carpeta con include/ y lib/>`.
+
+### Código máquina
+
+`w2n package` compila el JavaScript con anticipación: cada función pasa a bytecode de QuickJS, después a C y después a código máquina. No hay que configurar nada.
+
+- Se compila todo lo que está en el paquete: `<script>`, módulos, workers, `AudioWorklet`, atributos `onclick` y las bibliotecas de Web2Native.
+- El JavaScript que se crea al ejecutarse (`eval`, `new Function`, un worker desde un `Blob`) funciona, y lo ejecuta el intérprete. También las funciones con `with` o `eval`, y las de más de 40 000 bytes de bytecode.
+- El valor de `Function.prototype.toString()` y las pilas de los errores no cambian.
+- iOS y Android compilan el C con el proyecto que genera `w2n package`. macOS y Windows lo compilan en ese momento con CMake, y la primera vez tardan unos minutos. Si no hay compilador, `w2n` avisa y la app usa el intérprete.
+- `w2n run` y `w2n compile` no usan código máquina.
+
+**Solo código máquina:** `w2n package --js-aot-only` (o `"jsAotOnly": true` en `w2n.json`) no incluye el compilador de JavaScript en la app ni el texto de los guiones.
+
+- `w2n` se detiene si el JavaScript usa `eval`, `new Function`, `setTimeout` o `setInterval` con texto, o si una página tiene un enlace `javascript:`. Se detiene aunque esa parte nunca se use. La única excepción es el código que QuickJS elimina al compilar, como `if (0) eval(x)`: no existe en la app.
+- Lo que no se puede detectar antes, como un `onclick` escrito con `innerHTML`, causa un error al ejecutarse.
+- `toString()` de una función devuelve `[native code]`.
+- Necesita el motor QuickJS y un compilador.
 
 ## w2n.json
 

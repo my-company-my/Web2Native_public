@@ -33,7 +33,7 @@ for a in $(.github/ci/apps.sh); do
   # Registro de la consola: se abre una vez desde simctl para capturar la salida de la app.
   xcrun simctl launch --console-pty "$UDID" "$id" > "out/$a/app.log" 2>&1 &
   launch=$!
-  sleep $([ "$a" = web ] && echo 45 || echo 8)
+  sleep $([ "$a" = web ] || [ "$a" = aot ] && echo 45 || echo 8)
   xcrun simctl terminate "$UDID" "$id" 2>/dev/null; kill $launch 2>/dev/null
   TEST_RUNNER_APP="$a" TEST_RUNNER_APP_ID="$id" TEST_RUNNER_PASOS="$ROOT/build/pasos.json" TEST_RUNNER_OUT="$ROOT/out/$a" \
     xcodebuild test -project .github/ci/ios/Conductor.xcodeproj -scheme Conductor -destination "id=$UDID" CODE_SIGNING_ALLOWED=NO > "out/$a/xcuitest.log" 2>&1 \

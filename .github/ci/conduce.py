@@ -329,7 +329,7 @@ def main():
     drv = {"windows": Windows, "macos": MacOS, "android": Android, "chromium": Chromium}[PLAT]()
     bad = 0
     drv.open()
-    time.sleep(40 if APP == "web" else 10)
+    time.sleep(40 if APP in ("web", "aot") else 10)
     try:
         if not drv.alive():
             say("CRASH: la app se cerró al abrir")
