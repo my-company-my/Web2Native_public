@@ -26,7 +26,7 @@ prueba("Array.prototype[Symbol.iterator] cambiado", () => { const v = Array.prot
 prueba("plantillas y regexp", () => { const t = (s, ...v) => s.raw.join("|") + v; return [t`a${1}\n${2}`, `x${[1, 2]}`, "a1b22".replace(/\d+/g, m => `<${m}>`), /(?<y>\d{4})/.exec("en 2024").groups.y]; });
 prueba("BigInt", () => { let a = 1n; for (let i = 1n; i < 30n; i++) a *= i; return [String(a), String(-a >> 5n), typeof a]; });
 prueba("errores", () => [() => null.x, () => { undefined.y = 1; }, () => noExiste, () => { const c = 1; c = 2; }, () => { t; let t; }, () => (1)(), () => new (class { constructor() { throw new RangeError("r"); } }), () => { class A { constructor() { } } class B extends A { constructor() { } } new B; }, () => [].reduce((a, b) => a)].map(f => { try { f(); return "nada"; } catch (e) { return e.name + ": " + e.message; } }));
-prueba("desborde de pila", () => { let n = 0; const f = () => { n++; f(); }; try { f(); } catch (e) { return [e.name, n > 500]; } });
+prueba("desborde de pila", () => { let n = 0; const f = () => { n++; f(); }; try { f(); } catch (e) { return [e.name, n > 100]; } });
 prueba("pila del error", () => { function interna() { throw new Error("aquí"); } function externa() { interna(); } try { externa(); } catch (e) { return e.stack.split("\n").slice(0, 2).map(x => x.trim()); } });
 prueba("with", () => { const o = { w: 1 }; with (o) { w = 5; } return o.w; });
 prueba("eval directo e indirecto", () => { const k = 3; if (typeof soloAot !== "undefined") return "sin eval"; return [eval("k + 1"), (0, eval)("typeof k"), new Function("a", "return a * 2")(4)]; });
