@@ -1,10 +1,12 @@
 // Web2Native — compilación anticipada del JavaScript de una app.
 #include "aot.h"
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <thread>
 #include "../core/js.h"
 extern "C" {
 #include "../third_party/quickjs/quickjs.h"
@@ -70,7 +72,9 @@ bool AotCompiler::finish(std::string& err) {
 }
 bool AotCompiler::write(const std::string& dir, std::string& err) const {
     std::error_code ec; fs::create_directories(dir, ec); std::set<std::string> names;
-    auto put = [&](const std::string& n, const std::string& s) { names.insert(n); fs::path p = fs::path(dir) / n; { std::ifstream f(p, std::ios::binary); if (f && std::string((std::istreambuf_iterator<char>(f)), {}) == s) return true; } std::ofstream f(p, std::ios::binary); f << s; f.close(); if (!f) err = "no se pudo escribir " + p.string(); return bool(f); };
+    // El make de macOS (3.81) compara fechas por segundos: si un .c cambia en el mismo segundo en que se compiló, usa el objeto viejo. Se espera al segundo siguiente antes de la primera escritura.
+    bool wait = fs::exists(fs::path(dir) / "aot_units.c", ec);
+    auto put = [&](const std::string& n, const std::string& s) { names.insert(n); fs::path p = fs::path(dir) / n; { std::ifstream f(p, std::ios::binary); if (f && std::string((std::istreambuf_iterator<char>(f)), {}) == s) return true; } if (wait) { std::this_thread::sleep_for(std::chrono::milliseconds(1100)); wait = false; } std::ofstream f(p, std::ios::binary); f << s; f.close(); if (!f) err = "no se pudo escribir " + p.string(); return bool(f); };
     for (size_t i = 0; i < fast.size(); i++) if (!put("aot_f" + std::to_string(i) + ".c", fast[i])) return false; for (size_t i = 0; i < small.size(); i++) if (!put("aot_s" + std::to_string(i) + ".c", small[i])) return false;
     std::string t = "#include \"js/aot.h\"\n", l;
     for (size_t i = 0; i < units.size(); i++) {
