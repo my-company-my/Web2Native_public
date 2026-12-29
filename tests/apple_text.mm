@@ -29,7 +29,7 @@ static double fieldInk(NSTextField* t, CGRect f) {
 static void fields() {
     [NSApplication sharedApplication];
     for (const char* fam : {"system-ui", "Courier New", "Menlo", "Georgia", "Arial"}) for (int size : {10, 12, 16, 24}) {
-        NSTextField* t = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 200, 40)]; t.font = font({fam}, size, 400, false); t.stringValue = @"H"; t.textColor = NSColor.blackColor; t.bordered = NO; t.bezeled = NO; t.drawsBackground = NO; [[t cell] setUsesSingleLineMode:YES]; [[t cell] setScrollable:YES];
+        NSTextField* t = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 200, 40)]; t.font = font({fam}, size, 400, false); t.stringValue = @"H"; t.textColor = NSColor.blackColor; t.bordered = NO; t.bezeled = NO; t.drawsBackground = NO; oneLine(t, false);
         CGFloat h = ceil([[t cell] cellSize].height), A = round(t.font.ascender), D = round(-t.font.descender); double old = fieldInk(t, CGRectMake(0, 20 + floor((40 - h) / 2), 200, h)), want = 20 + (40 - A - D) / 2 + A; CGRect f = fieldFrame(t, CGRectMake(0, 20, 200, 40));
         printf("%s %d: celda %.0f, A %.0f, D %.0f, base de AppKit %.2f, marco y %.1f, antes %.1f\n", fam, size, h, A, D, t.firstBaselineOffsetFromTop, f.origin.y, old); check("línea base del campo", fieldInk(t, f), want, 1);
     }

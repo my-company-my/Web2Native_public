@@ -99,6 +99,10 @@ static CGFloat appleWeight(int w) {
     return w < 150 ? UIFontWeightUltraLight : w < 250 ? UIFontWeightThin : w < 350 ? UIFontWeightLight : w < 450 ? UIFontWeightRegular : w < 550 ? UIFontWeightMedium : w < 650 ? UIFontWeightSemibold : w < 750 ? UIFontWeightBold : w < 850 ? UIFontWeightHeavy : UIFontWeightBlack;
 #endif
 }
+#if W2N_MAC
+// usesSingleLineMode dibuja las fuentes que no son del sistema con la línea base a 13 pt, sea cual sea su tamaño: solo sirve para los campos nativos.
+void oneLine(NSTextField* t, bool native) { [[t cell] setUsesSingleLineMode:native]; [[t cell] setWraps:NO]; [[t cell] setScrollable:YES]; if (!native) [[t cell] setLineBreakMode:NSLineBreakByClipping]; }
+#endif
 #if W2N_MAC && !defined(W2N_GNUSTEP)
 // La altura de la celda no dice dónde está el texto: se coloca por su línea base. NSTextField deja además 2 pt a cada lado.
 CGRect fieldFrame(NSTextField* t, CGRect c) {
