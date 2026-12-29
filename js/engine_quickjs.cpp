@@ -11,12 +11,34 @@ extern "C" {
 #ifdef W2N_AOT_APP
 extern "C" const W2nAotUnit w2n_aot_units[]; extern "C" const unsigned w2n_aot_count;
 #endif
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
 namespace w2n {
+// Pila para el JavaScript: 1 MB, o lo que tiene este hilo menos un margen para el código nativo que se llama desde JavaScript.
+// En iOS el hilo principal tiene 1 MB y los demás 512 KB.
+static size_t stackSize() {
+    char here; uintptr_t low = 0, sp = (uintptr_t)&here; const size_t most = 1024 * 1024, margin = 192 * 1024;
+#ifdef _WIN32
+    ULONG_PTR lo, hi; GetCurrentThreadStackLimits(&lo, &hi); low = lo;
+#elif defined(__APPLE__)
+    low = (uintptr_t)pthread_get_stackaddr_np(pthread_self()) - pthread_get_stacksize_np(pthread_self());
+#elif defined(__linux__)
+    pthread_attr_t a; void* p = nullptr; size_t n = 0; if (!pthread_getattr_np(pthread_self(), &a)) { if (!pthread_attr_getstack(&a, &p, &n)) low = (uintptr_t)p; pthread_attr_destroy(&a); }
+#endif
+    if (!low || sp <= low) return 256 * 1024;
+    size_t free = sp - low; return free > most + margin ? most : free > 2 * margin ? free - margin : free / 2;
+}
 std::string aotKey(char kind, const std::string& text) { std::string t = kind + text, d = sha256((const uint8_t*)t.data(), t.size()), r; for (int i = 0; i < 16; i++) { char h[3]; snprintf(h, 3, "%02x", (unsigned char)d[i]); r += h; } return r; }
 class QuickJs : public JsEngine {
 public:
     QuickJs(JsNative f, JsModuleLoader m) : fn(std::move(f)), mods(std::move(m)) {
-        rt = JS_NewRuntime(); JS_SetMaxStackSize(rt, 1024 * 1024); ctx = JS_NewContext(rt); JS_SetContextOpaque(ctx, this);
+        rt = JS_NewRuntime(); JS_SetMaxStackSize(rt, stackSize()); ctx = JS_NewContext(rt); JS_SetContextOpaque(ctx, this);
         JS_SetModuleLoaderFunc(rt, &QuickJs::normalize, &QuickJs::loadModule, this);
         JS_SetHostPromiseRejectionTracker(rt, [](JSContext* c, JSValueConst p, JSValueConst reason, bool handled, void* o) { auto* s = (QuickJs*)o; if (!handled) s->rejected.push_back({JS_VALUE_GET_PTR(p), s->describe(JS_DupValue(c, reason))}); else for (size_t i = 0; i < s->rejected.size(); i++) if (s->rejected[i].first == JS_VALUE_GET_PTR(p)) { s->rejected.erase(s->rejected.begin() + i); break; } }, this);
         JSValue g = JS_GetGlobalObject(ctx); JS_SetPropertyStr(ctx, g, "__w2n", JS_NewCFunction(ctx, &QuickJs::native, "__w2n", 1)); JS_SetPropertyStr(ctx, g, "__w2nfn", JS_NewCFunction(ctx, &QuickJs::function, "__w2nfn", 2)); JS_FreeValue(ctx, g);

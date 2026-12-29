@@ -57,7 +57,7 @@ T módulo 3 2 ["cambia","default","suma","vivo"] Nombre undefined
 T import() 42
 T onclick click b
 T body click true
-T worker {"fib":6765,"window":"undefined"}
+T worker {"fib":6765,"window":"undefined","desborde":["RangeError",true]}
 T worker de módulo 7
 T worklet 0.5 true
 T async [1,"mal","f",0,1,2,[1,2],"rejected"]

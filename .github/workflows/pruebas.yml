@@ -164,7 +164,9 @@ jobs:
           PY
       - name: JavaScript en código máquina contra el intérprete
         if: ${{ !cancelled() }}
-        run: $(command -v python3 || command -v python) .github/ci/aot.py windows
+        run: |  # pow() de Windows redondea distinto: se compara con el intérprete en el mismo sistema
+          build/cli/Release/w2n_probe.exe tests/aot 6000 quickjs > out/internas/aot_interprete.log 2>&1 || true
+          python .github/ci/aot.py windows out/internas/aot_interprete.log
       - name: Cifrar resultados
         if: ${{ !cancelled() }}
         run: bash .github/ci/cifrar.sh windows
