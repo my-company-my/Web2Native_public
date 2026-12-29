@@ -45,7 +45,7 @@ typedef struct {
     int *sti;
     int st_size;
     bool dead, dry, changed;
-    bool small; /* the stack and the variables stay in memory: less machine code */
+    bool is_small; /* the stack and the variables stay in memory: less machine code */
 } AotGen;
 
 typedef struct {
@@ -169,7 +169,7 @@ static void aot_borrow(AotGen *g, int k, int kind, int idx, const char *txt)
         snprintf(g->sl[k].txt, sizeof(g->sl[k].txt), "%s", txt);
     g->sl[k].stale = true;
     g->sl[k].tag = 0;
-    if (!g->small)
+    if (!g->is_small)
         P("t%d=UND;", k);
 }
 static void aot_push_cst(AotGen *g, int kind, const char *fmt, ...)
@@ -187,7 +187,7 @@ static int aot_x(AotGen *g, int k)
 {
     int i;
     g->xu[k] = 1;
-    for(i = 0; i < k && g->small; i++)
+    for(i = 0; i < k && g->is_small; i++)
         if (g->sl[i].kind != AK_OWN && g->sl[i].stale) {
             P("t%d=UND;", i);
             g->sl[i].stale = false;
@@ -210,7 +210,7 @@ static void aot_perm(AotGen *g, int n, int m, const uint8_t *map)
         g->sl[base + j] = old[i];
         if (old[i].kind == AK_OWN)
             P(used[i] && (old[i].ty & TY_REF) ? "t%d=DUP(x%d);" : "t%d=x%d;", base + j, i);
-        else if (g->small)
+        else if (g->is_small)
             g->sl[base + j].stale = true;
         else
             P("t%d=UND;", base + j);
@@ -903,14 +903,14 @@ static int aot_function(AotGen *g, const char *prefix, int index)
         g->av[i] = !b->vardefs[i].is_captured;
     for(i = 0; i < b->var_count; i++)
         g->lv[i] = !b->vardefs[b->arg_count + i].is_captured;
-    g->small = len > JS_AOT_TINY_MAX;
+    g->is_small = len > JS_AOT_TINY_MAX;
     for(pos = 0; pos < len; pos += aot_op_len(bc, pos)) {
         if (lev[pos] == 0xffff)
             continue;
         maxd = max_int(maxd, lev[pos]);
         k = aot_target(bc, pos);
         if (k >= 0 && k <= pos && len <= JS_AOT_FAST_MAX)
-            g->small = false; /* there is a loop */
+            g->is_small = false; /* there is a loop */
         if (k >= 0)
             mark[k] |= bc[pos] == OP_catch ? 3 : 1;
         switch(bc[pos]) {
@@ -981,22 +981,22 @@ static int aot_function(AotGen *g, const char *prefix, int index)
         g->o = body;
         P("/* %s:%d %.40s */\n", "", b->line_num, b->func_kind == JS_FUNC_NORMAL ? "" : "generator");
         P("int %s%d(JSContext *ctx,JSAotFrame *f)\n{PROLOG\n", prefix, index);
-        for(k = 0; k <= b->stack_size && !g->small; k++)
+        for(k = 0; k <= b->stack_size && !g->is_small; k++)
             P("JSValue t%d=UND;", k);
-        for(i = 0; i < b->arg_count && !g->small; i++)
+        for(i = 0; i < b->arg_count && !g->is_small; i++)
             if (g->av[i])
                 P("JSValue a%d=ab[%d];", i, i);
-        for(i = 0; i < b->var_count && !g->small; i++)
+        for(i = 0; i < b->var_count && !g->is_small; i++)
             if (g->lv[i])
                 P("JSValue l%d=UND;", i);
         P("\nif(f->pc!=bc)goto entry;\n");
-        if (g->small)
+        if (g->is_small)
             aot_put_small(g, (const char *)code.buf, code.size);
         else
             dbuf_put(&g->o, code.buf, code.size);
         dbuf_free(&code);
         P("entry:\n");
-        for(i = 0; i < b->var_count && !g->small; i++)
+        for(i = 0; i < b->var_count && !g->is_small; i++)
             if (g->lv[i])
                 P("l%d=vb[%d];", i, i);
         P("switch((int)(f->pc-bc)){\n");
@@ -1004,7 +1004,7 @@ static int aot_function(AotGen *g, const char *prefix, int index)
             if (lev[pos] == 0xffff || !(mark[pos] & 2))
                 continue;
             P("case %d:", pos);
-            for(k = 0; k < lev[pos] && !g->small; k++)
+            for(k = 0; k < lev[pos] && !g->is_small; k++)
                 P("t%d=s[%d];", k, k);
             P("goto L%d;\n", pos);
         }
@@ -1016,13 +1016,13 @@ static int aot_function(AotGen *g, const char *prefix, int index)
                 continue;
             if (g->xu[i])
                 P("X%d:", i);
-            if (i && !g->small)
+            if (i && !g->is_small)
                 P("s[%d]=t%d;", i - 1, i - 1);
         }
-        for(i = 0; i < b->arg_count && !g->small; i++)
+        for(i = 0; i < b->arg_count && !g->is_small; i++)
             if (g->av[i])
                 P("ab[%d]=a%d;", i, i);
-        for(i = 0; i < b->var_count && !g->small; i++)
+        for(i = 0; i < b->var_count && !g->is_small; i++)
             if (g->lv[i])
                 P("vb[%d]=l%d;", i, i);
         P("\nreturn rc;}\n");
@@ -1069,7 +1069,7 @@ static void aot_on_read(JSContext *ctx, void *b, int index, void *opaque)
         all->count = index + 1;
         g->b->aot_ic_count = index;
         if (n >= 0)
-            all->o->write(all->o->opaque, g->small ? JS_AOT_SMALL : JS_AOT_FAST, (const char *)g->o.buf, g->o.size);
+            all->o->write(all->o->opaque, g->is_small ? JS_AOT_SMALL : JS_AOT_FAST, (const char *)g->o.buf, g->o.size);
     }
     dbuf_free(&g->o);
 }
