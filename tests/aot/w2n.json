@@ -1,1 +1,1 @@
-{ "name": "PruebaAOT", "id": "com.web2native.pruebaaot", "main": "index.html" }
+{ "name": "PruebaAOT", "id": "com.web2native.pruebaaot", "version": "1.0.0", "main": "index.html", "window": { "width": 800, "height": 600 } }

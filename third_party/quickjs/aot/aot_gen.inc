@@ -18,7 +18,7 @@ enum { AK_OWN, AK_LOC, AK_ARG, AK_CST, AK_NULL /* constant null or undefined */ 
 /* a function with less bytecode is probably called from the loop of another one */
 #define JS_AOT_TINY_MAX 64
 /* C compilers need too much time (or crash) with bigger functions: they are interpreted */
-#define JS_AOT_MAX 40000
+#define JS_AOT_MAX 25000
 
 enum { AT_NONE, AT_STR, AT_GLOBAL, AT_FUNCTION, AT_EVAL, AT_TIMER };
 typedef struct {

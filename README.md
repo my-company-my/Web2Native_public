@@ -86,7 +86,7 @@ La CLI de escritorio debe compilarse con `-DW2N_SYSTEM_JS=ON`. V8 necesita adem�
 `w2n package` compila el JavaScript con anticipación: cada función pasa a bytecode de QuickJS, después a C y después a código máquina. No hay que configurar nada.
 
 - Se compila todo lo que está en el paquete: `<script>`, módulos, workers, `AudioWorklet`, atributos `onclick` y las bibliotecas de Web2Native.
-- El JavaScript que se crea al ejecutarse (`eval`, `new Function`, un worker desde un `Blob`) funciona, y lo ejecuta el intérprete. También las funciones con `with` o `eval`, y las de más de 40 000 bytes de bytecode.
+- El JavaScript que se crea al ejecutarse (`eval`, `new Function`, un worker desde un `Blob`) funciona, y lo ejecuta el intérprete. También las funciones con `with` o `eval`, y las de más de 25 000 bytes de bytecode.
 - El valor de `Function.prototype.toString()` y las pilas de los errores no cambian.
 - iOS y Android compilan el C con el proyecto que genera `w2n package`. macOS y Windows lo compilan en ese momento con CMake, y la primera vez tardan unos minutos. Si no hay compilador, `w2n` avisa y la app usa el intérprete.
 - `w2n run` y `w2n compile` no usan código máquina.
