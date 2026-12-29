@@ -398,7 +398,7 @@ static void turn(NSView* v, CGFloat deg) {
     else if (kind == ViewKind::Text) { NSTextView* t = (NSTextView*)self.inner; bool free = !text.wrap && !text.ellipsis && (text.align == TextAlign::Start || text.align == TextAlign::Left); [[t textContainer] setContainerSize:NSMakeSize(free ? 1e6 : std::max(1., (double)w) + slack(text), 1e7)]; [t setFrame:NSMakeRect(0, 0, free ? std::max((double)w, (double)[[t layoutManager] usedRectForTextContainer:[t textContainer]].size.width + 2) : w + slack(text), h)]; }
     else { NSRect c = plain && kind != ViewKind::Button ? NSMakeRect(inset[3], inset[0], std::max(0., w - inset[1] - inset[3]), std::max(0., h - inset[0] - inset[2])) : NSMakeRect(0, 0, w, h);
 #ifndef W2N_GNUSTEP
-        if (!plain) c = [self.inner frameForAlignmentRect:c]; else if (kind == ViewKind::TextField) { c = NSInsetRect(c, -2, 0); CGFloat t = ceil([[(NSTextField*)self.inner cell] cellSize].height); if (t > 0 && c.size.height > t) { c.origin.y += floor((c.size.height - t) / 2); c.size.height = t; } }  // NSTextField deja 2 pt internos a cada lado y escribe arriba; en la web el texto va centrado
+        if (!plain) c = [self.inner frameForAlignmentRect:c]; else if (kind == ViewKind::TextField) c = fieldFrame((NSTextField*)self.inner, c);
 #endif
         [self.inner setFrame:c]; if (kind == ViewKind::Table) [(NSTableView*)[(NSScrollView*)self.inner documentView] sizeToFit]; }
 }
@@ -437,6 +437,9 @@ static void turn(NSView* v, CGFloat deg) {
     }
     if (kind == ViewKind::Progress) { NSProgressIndicator* p = (NSProgressIndicator*)self.inner; if (!p) { p = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(0, 0, 100, 6)]; [p setStyle:NSProgressIndicatorBarStyle]; self.inner = p; [self addSubview:p]; } [p setIndeterminate:ctl.indeterminate]; [p setMinValue:ctl.min]; [p setMaxValue:ctl.max]; [p setDoubleValue:ctl.value]; if (ctl.indeterminate) [p startAnimation:nil]; else [p stopAnimation:nil]; return; }
     if (make) { [self.inner removeFromSuperview]; NSControl* k = MacBackend::makeControl(ctl); self.inner = k; if (kind == ViewKind::TextField) [(NSTextField*)k setDelegate:self]; [self addSubview:k positioned:NSWindowBelow relativeTo:nil]; } MacBackend::configure((NSControl*)self.inner, ctl, self);
+#ifndef W2N_GNUSTEP
+    if (kind == ViewKind::TextField && !ctl.native && [self superview]) [self place];  // la posición depende de la fuente
+#endif
 }
 - (void)act:(id)s {
     if (!be || !be->engine) return; Engine& e = *be->engine; switch (kind) { case ViewKind::Button: e.onAction(vid, Action::Click, "", 0); break; case ViewKind::Checkbox: case ViewKind::Radio: case ViewKind::Switch: e.onAction(vid, Action::Toggle, "", [s state] == NSOnState); break; case ViewKind::Select: e.onAction(vid, Action::Select, "", [(NSPopUpButton*)s indexOfSelectedItem]); break;

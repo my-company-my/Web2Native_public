@@ -52,6 +52,9 @@ W2NColor* color(const Color& c);
 W2NColor* systemColor(SysColor c);
 Color resolveColor(W2NColor* c);                                   // color dinámico -> RGBA con el aspecto actual
 W2NFont* font(const std::vector<std::string>& family, float size, int weight, bool italic);
+#if W2N_MAC && !defined(W2N_GNUSTEP)
+CGRect fieldFrame(NSTextField* t, CGRect content);                 // marco de un campo sin borde para que su texto quede centrado en content, como en la web
+#endif
 void registerFont(const FontFaceInfo& f, NSData* data);
 W2NImage* image(const Blob& b);
 

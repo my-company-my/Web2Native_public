@@ -99,6 +99,14 @@ static CGFloat appleWeight(int w) {
     return w < 150 ? UIFontWeightUltraLight : w < 250 ? UIFontWeightThin : w < 350 ? UIFontWeightLight : w < 450 ? UIFontWeightRegular : w < 550 ? UIFontWeightMedium : w < 650 ? UIFontWeightSemibold : w < 750 ? UIFontWeightBold : w < 850 ? UIFontWeightHeavy : UIFontWeightBlack;
 #endif
 }
+#if W2N_MAC && !defined(W2N_GNUSTEP)
+// La altura de la celda no dice dónde está el texto: se coloca por su línea base. NSTextField deja además 2 pt a cada lado.
+CGRect fieldFrame(NSTextField* t, CGRect c) {
+    CGFloat h = ceil([[t cell] cellSize].height), A = round(t.font.ascender), D = round(-t.font.descender); CGRect r = CGRectInset(c, -2, 0); r.size.height = std::max((CGFloat)1, h);
+    if (!NSEqualSizes([t frame].size, r.size)) [t setFrameSize:r.size];
+    r.origin.y = round(c.origin.y + (c.size.height - A - D) / 2 + A - t.firstBaselineOffsetFromTop); return r;
+}
+#endif
 W2NFont* font(const std::vector<std::string>& fam, float size, int weight, bool italic) {
     static NSMutableDictionary* cache = W2N_KEEP([NSMutableDictionary dictionary]); std::string key; for (auto& f : fam) key += f + ","; key += std::to_string(size) + "/" + std::to_string(weight) + (italic ? "i" : ""); NSString* k = str(key); if (W2NFont* f = [cache objectForKey:k]) return f;
     W2NFont* r = nil; bool synthItalic = italic, needBold = weight >= 600;
