@@ -16,6 +16,7 @@ jobs:
       - name: Compilar el núcleo con Visual Studio
         shell: bash
         run: |
+          export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*"  # que bash no tome /O2 por una ruta
           cmake -B b -A x64 "-DCMAKE_CXX_FLAGS_RELEASE=${{ matrix.v }}"
           r=0; cmake --build b --config Release --target w2n_core -- -p:CL_MPCount=1 > log.txt 2>&1 || r=$?
           grep -a -B12 -A3 "INTERNAL COMPILER" log.txt | cut -c1-200 || true
