@@ -188,7 +188,7 @@ void Layout::splitText(Box& b, size_t& i, float cw, float x0, float y0, float y,
 static Align justifyOf(const Box& k) { Align a = k.style->justifySelf; return a == Align::Auto && k.parent ? k.parent->style->justifyItems : a; }
 static bool justified(const Box& k) { Align a = justifyOf(k); return a == Align::Start || a == Align::End || a == Align::Center; }  // justify-self también alinea bloques
 void Layout::flow(Box& b, float cw, float ch, float& outH) {
-    if (b.soft) ch = NaN;
+    if (b.soft && !def(specH(b, NaN))) ch = NaN;
     float pc = b.indefH ? NaN : ch;  // altura para los porcentajes de los hijos
     bool bfc = isBfc(b), topOpen = !bfc && b.b[0] == 0 && b.p[0] == 0, first = true, autoH = !def(ch); float mnH = b.style->minHeight.resolveOr(NaN, 0);
     bool bottomOpen = !bfc && b.b[2] == 0 && b.p[2] == 0 && autoH; float y = 0, x0 = b.b[3] + b.p[3], y0 = b.b[0] + b.p[0]; Box::Strut st;
@@ -283,7 +283,7 @@ static void distribute(Align a, float free, int n, float& start, float& between)
 
 // ================================================================ flexbox
 void Layout::flex(Box& b, float cw, float ch, float& outH) {
-    const float forced = ch; if (b.soft) ch = NaN;  // alto decidido por el contenedor, pero indefinido para los porcentajes
+    const float forced = ch; if (b.soft && !def(specH(b, NaN))) ch = NaN;  // alto decidido por el contenedor, pero indefinido para los porcentajes
     float pc = b.indefH ? NaN : ch;  // altura para los porcentajes de los hijos
     const Style& s = *b.style; bool row = s.flexDirection <= FlexDir::RowReverse, rev = s.flexDirection == FlexDir::RowReverse || s.flexDirection == FlexDir::ColumnReverse, wrap = s.flexWrap != FlexWrap::NoWrap, wrev = s.flexWrap == FlexWrap::WrapReverse;
     float x0 = b.b[3] + b.p[3], y0 = b.b[0] + b.p[0], mainGap = (row ? s.columnGap : s.rowGap).resolveOr(row ? cw : def(ch) ? ch : 0, 0), crossGap = (row ? s.rowGap : s.columnGap).resolveOr(row ? (def(ch) ? ch : 0) : cw, 0);
