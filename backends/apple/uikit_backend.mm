@@ -168,7 +168,9 @@ void IosBackend::configure(UIView* k, const ControlState& c, W2NBox* t) {
 }
 - (void)drawRect:(CGRect)r { CGRect b = self.bounds; if (frameIn.w <= 0) b.size.width = 0; if (frameIn.h <= 0) b.size.height = 0;  /* la raíz es más alta que frameIn: cubre también las zonas de la barra de estado y de inicio */ drawBox(style, b); if (self.image) drawImage(self.image, CGRectMake(inset[3], inset[0], b.size.width - inset[1] - inset[3], b.size.height - inset[0] - inset[2]), fit, style.pixelated); }
 - (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent*)e { if ([super pointInside:p withEvent:e]) return YES; if (style.clip) return NO; for (UIView* k in self.kids) if (!k.hidden && k.userInteractionEnabled && [k pointInside:[self convertPoint:p toView:k] withEvent:e]) return YES; return NO; }  // overflow visible también recibe toques
-- (UIView*)hitTest:(CGPoint)p withEvent:(UIEvent*)e { UIView* h = [super hitTest:p withEvent:e]; return !style.hitTest && (h == self || h == self.inner) ? nil : h; }
+- (UIView*)hitTest:(CGPoint)p withEvent:(UIEvent*)e { UIView* h = [super hitTest:p withEvent:e]; if (style.hitTest) return h;
+    // pointer-events: none. UITextView devuelve subvistas propias, no «inner»: se sube hasta esta caja y solo pasa el toque de una caja hija.
+    for (UIView* k = h; k && k != self; k = k.superview) if ([k isKindOfClass:W2NBox.class]) return h; return nil; }
 - (void)scrollViewDidScroll:(UIScrollView*)s { if (!be || !be->engine || s != self.inner) return; char b[64]; snprintf(b, sizeof b, "%g,%g", s.contentOffset.x + s.adjustedContentInset.left, s.contentOffset.y + s.adjustedContentInset.top); be->engine->onAction(vid, Action::Scroll, b, 0); if (be) be->didFlush(); }
 - (void)buildControl {
     if (kind == ViewKind::Table) { UITableView* t = (UITableView*)self.inner; if (!t) { t = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain]; t.dataSource = self; t.delegate = self; t.scrollEnabled = NO; t.rowHeight = 44; t.sectionHeaderTopPadding = 0; self.inner = t; [self addSubview:t]; } [t reloadData]; return; } plain = !ctl.native;
