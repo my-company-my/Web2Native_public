@@ -146,6 +146,10 @@ static void flexText() {  // los textos seguidos de un flex forman un solo eleme
     t.js("const f=document.getElementById('f');for(const x of ['0.0','s',' / ','38.3','s'])f.append(x)"); EQ(t.js("return document.getElementById('f').offsetHeight"), "20"); CHECK(t.e->boxOf(t.q("f"))->kids.size() == 1); CHECK(t.e->boxOf(t.q("g"))->kids.size() == 1);
     t.js("const f=document.getElementById('f');f.insertBefore(document.createElement('b'),f.childNodes[2])"); t.e->flush(); CHECK(t.e->boxOf(t.q("f"))->kids.size() == 3);
 }
+static void passThrough() {  // el resaltado que va encima de un <textarea> no puede quedarse con el toque
+    T t({{"index.html", "<div id=a style='pointer-events:none'>x</div><div id=b>y</div>"}}, ""); t.e->flush();
+    auto sel = [&](const char* i) { auto& v = t.be.views.at(t.view(i)); return (v.kids.empty() ? v : t.be.views.at(v.kids[0])).text.selectable; }; EQ(sel("a"), false); EQ(sel("b"), true);
+}
 static void outline() {
     T t({{"index.html", "<style>#a{outline:2px solid red}#b{outline:3px solid red}#b{outline:none}</style><p id=a>x</p><p id=b>y</p>"}}, ""); for (auto& w : t.e->warnings()) std::cout << w << "\n"; CHECK(t.e->warnings().empty());
     CHECK(t.q("a")->style->outlineOn && t.q("a")->style->outlineWidth == 2 && t.q("a")->style->outlineColor == Color::rgba(255, 0, 0)); CHECK(!t.q("b")->style->outlineOn);
@@ -187,4 +191,4 @@ int main(int c, char** v) {
     self = fs::absolute(v[0]); std::string me = self.stem().string();
     if (me == "echo") { for (int i = 1; i < c; i++) std::cout << (i > 1 ? " " : "") << v[i]; std::cout << "\n"; return 0; }
     if (me == "cat") { std::cout << std::cin.rdbuf(); return 0; }
-    if (c > 1) engine = v[1]; dom(); editing(); shadowAndFrames(); events(); timing(); nesting(); native(); perms(); pack(); rem(); modules(); leak(); flexText(); outline(); styleReuse(); std::cout << engine << ": " << total - bad << "/" << total << " comprobaciones correctas\n"; return bad != 0; }
+    if (c > 1) engine = v[1]; dom(); editing(); shadowAndFrames(); events(); timing(); nesting(); native(); perms(); pack(); rem(); modules(); leak(); flexText(); passThrough(); outline(); styleReuse(); std::cout << engine << ": " << total - bad << "/" << total << " comprobaciones correctas\n"; return bad != 0; }
