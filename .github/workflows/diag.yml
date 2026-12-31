@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        v: ["/O2 /Ob2 /DNDEBUG /Zi /FS", "/O2 /Ob2 /DNDEBUG", "/O2 /Ob1 /DNDEBUG", "/O1 /Ob1 /DNDEBUG", "/Od /DNDEBUG", "/O2 /Ob2 /DNDEBUG /d2FH4-", "/O2 /Ob2 /DNDEBUG /GS-"]
+        v: ["/O2 /Ob2 /DNDEBUG /Z7", "/O2 /Ob1 /DNDEBUG /Zi /FS"]
     steps:
       - uses: actions/checkout@v4
       - name: Compilar el núcleo con Visual Studio
