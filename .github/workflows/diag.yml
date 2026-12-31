@@ -1,0 +1,21 @@
+name: Diagnóstico MSVC (temporal)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cl:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        v: ["/O2 /Ob2", "/O2 /Ob1", "/O1 /Ob1", "/Od", "/O2 /Ob2 /d2FH4-"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar solo core/engine.cpp
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          cmake -B b -G Ninja -DCMAKE_BUILD_TYPE=Release -DW2N_CLI_ONLY=ON -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl "-DCMAKE_CXX_FLAGS_RELEASE=${{ matrix.v }} /DNDEBUG"
+          for /f "tokens=1 delims=:" %%t in ('ninja -C b -t targets all ^| findstr /r "core[\\/]engine.cpp.obj"') do ninja -C b "%%t"
