@@ -42,9 +42,9 @@ final class Data {
         }
     }
     static final class Control {
-        int kind, selected, rows, cols, weight, align; String text, placeholder, type; boolean enabled, checked, natural, readOnly, primary, indeterminate, italic, dark; String[] options, family; boolean[] off; float value, min, max, step, fontSize; Paint2 color, hint, tint;
+        int kind, selected, rows, cols, weight, align; String text, placeholder, type; boolean enabled, checked, natural, readOnly, primary, indeterminate, italic, dark; String[] options, family; boolean[] off; float value, min, max, step, fontSize, lineHeight; Paint2 color, hint, tint;
         static Control read(Reader r) {
-            Control c = new Control(); c.kind = r.i(); c.text = r.s(); c.placeholder = r.s(); c.type = r.s(); c.enabled = r.z(); c.checked = r.z(); c.natural = r.z(); c.readOnly = r.z(); c.primary = r.z(); c.options = r.ss(); c.off = new boolean[c.options.length]; for (int k = 0; k < c.off.length; k++) c.off[k] = r.z(); c.selected = r.i(); c.value = r.f(); c.min = r.f(); c.max = r.f(); c.step = r.f(); c.indeterminate = r.z(); c.rows = r.i(); c.cols = r.i(); c.family = r.ss(); c.fontSize = r.f(); c.weight = r.i(); c.italic = r.z(); c.color = r.c(); c.hint = r.c(); c.tint = r.c(); c.align = r.i(); c.dark = r.z(); return c;
+            Control c = new Control(); c.kind = r.i(); c.text = r.s(); c.placeholder = r.s(); c.type = r.s(); c.enabled = r.z(); c.checked = r.z(); c.natural = r.z(); c.readOnly = r.z(); c.primary = r.z(); c.options = r.ss(); c.off = new boolean[c.options.length]; for (int k = 0; k < c.off.length; k++) c.off[k] = r.z(); c.selected = r.i(); c.value = r.f(); c.min = r.f(); c.max = r.f(); c.step = r.f(); c.indeterminate = r.z(); c.rows = r.i(); c.cols = r.i(); c.family = r.ss(); c.fontSize = r.f(); c.weight = r.i(); c.italic = r.z(); c.color = r.c(); c.hint = r.c(); c.tint = r.c(); c.align = r.i(); c.dark = r.z(); c.lineHeight = r.f(); return c;
         }
     }
     static final class Gradient { float angle; boolean radial; Paint2[] colors; float[] pos; }

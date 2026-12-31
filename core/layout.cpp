@@ -42,7 +42,7 @@ TextMetrics MeasureCache::text(Backend& be, const TextContent& t, float maxW) {
     if (auto i = text_.find(k.k); i != text_.end()) return i->second; if (text_.size() >= 8192) text_.clear(); return text_[std::move(k.k)] = be.measureText(t, maxW);
 }
 ControlSize MeasureCache::control(Backend& be, const ControlState& c) {
-    Key k; k.n(c.kind).s(c.text).s(c.placeholder).s(c.type).n(c.enabled).n(c.checked).n(c.native).n(c.readOnly).n(c.primary).s(c.options).n(c.selected).n(c.indeterminate).n(c.rows).n(c.cols).s(c.family).n(c.fontSize).n(c.weight).n(c.italic).n(c.align);  // value, min y max no cambian el tamaño
+    Key k; k.n(c.kind).s(c.text).s(c.placeholder).s(c.type).n(c.enabled).n(c.checked).n(c.native).n(c.readOnly).n(c.primary).s(c.options).n(c.selected).n(c.indeterminate).n(c.rows).n(c.cols).s(c.family).n(c.fontSize).n(c.weight).n(c.italic).n(c.align).n(c.lineHeight);  // value, min y max no cambian el tamaño
     if (auto i = ctl_.find(k.k); i != ctl_.end()) return i->second; if (ctl_.size() >= 2048) ctl_.clear(); return ctl_[std::move(k.k)] = be.measureControl(c);
 }
 ControlSize Layout::controlSize(Box& b) { if (!b.ctlOk) { b.ctl = memo.control(be, *b.control); b.ctlOk = true; } return b.ctl; }

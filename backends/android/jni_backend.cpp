@@ -37,7 +37,7 @@ static void text(W& w, const TextContent& t) {
     for (auto& r : t.runs) w.s(r.text).ss(r.family).f(r.size).i(r.weight).b(r.italic).c(r.color).c(r.background).i(r.deco).f(r.letterSpacing).f(r.rise).i(r.attachment), shadows(w, r.shadow);
 }
 static void control(W& w, const ControlState& c) {
-    w.i((int)c.kind).s(c.text).s(c.placeholder).s(c.type).b(c.enabled).b(c.checked).b(c.native).b(c.readOnly).b(c.primary).ss(c.options); for (bool b : c.optionDisabled) w.b(b); w.i(c.selected).f(c.value).f(c.min).f(c.max).f(c.step).b(c.indeterminate).i(c.rows).i(c.cols).ss(c.family).f(c.fontSize).i(c.weight).b(c.italic).c(c.color).c(c.placeholderColor).c(c.tint).i((int)c.align).b(c.dark);
+    w.i((int)c.kind).s(c.text).s(c.placeholder).s(c.type).b(c.enabled).b(c.checked).b(c.native).b(c.readOnly).b(c.primary).ss(c.options); for (bool b : c.optionDisabled) w.b(b); w.i(c.selected).f(c.value).f(c.min).f(c.max).f(c.step).b(c.indeterminate).i(c.rows).i(c.cols).ss(c.family).f(c.fontSize).i(c.weight).b(c.italic).c(c.color).c(c.placeholderColor).c(c.tint).i((int)c.align).b(c.dark).f(c.lineHeight);
 }
 static void table(W& w, const TableData& t) { w.ss(t.header).i((int)t.rows.size()); for (auto& r : t.rows) w.ss(r); }
 

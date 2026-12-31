@@ -45,6 +45,7 @@ struct ControlState {
     std::vector<std::string> options; std::vector<bool> optionDisabled; int selected = -1;
     float value = 0, min = 0, max = 100, step = 1; bool indeterminate = false;
     int rows = 2, cols = 20;
+    float lineHeight = 0;  // line-height de CSS en un <textarea>; 0 = el del control nativo. El cursor debe caer en los mismos renglones que en el navegador
     std::vector<std::string> family; float fontSize = 0; int weight = 400; bool italic = false;  // fontSize 0 = la del control nativo
     Color color, placeholderColor, tint; TextAlign align = TextAlign::Start; bool dark = false;  // dark: el fondo que tiene debajo es oscuro
     bool themed() const { return kind == ViewKind::Checkbox || kind == ViewKind::Radio || kind == ViewKind::Switch || kind == ViewKind::Slider || kind == ViewKind::Progress; }  // sin texto propio: el tema claro u oscuro sale de «dark»
