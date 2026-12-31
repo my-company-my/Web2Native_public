@@ -11,11 +11,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { nombre: todo-sin-optimizar, flags: "/O2 /Ob2 /DNDEBUG /Zi /FS", tramo: "12-463" }
-          - { nombre: od-zi, flags: "/Od /DNDEBUG /Zi /FS", tramo: "" }
-          - { nombre: ob0-zi, flags: "/O2 /Ob0 /DNDEBUG /Zi /FS", tramo: "" }
-          - { nombre: os-zi, flags: "/O1 /Ob1 /DNDEBUG /Zi /FS", tramo: "" }
-          - { nombre: d2ssa, flags: "/O2 /Ob2 /DNDEBUG /Zi /FS /d2SSAOptimizer-", tramo: "" }
+          - { nombre: arreglo-zi, flags: "/O2 /Ob2 /DNDEBUG /Zi /FS", tramo: "" }
+          - { nombre: arreglo-sin-zi, flags: "/O2 /Ob2 /DNDEBUG", tramo: "" }
     steps:
       - uses: actions/checkout@v4
       - name: Apagar el optimizador en un tramo

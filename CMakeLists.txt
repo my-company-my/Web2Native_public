@@ -82,6 +82,9 @@ endforeach()
 add_library(w2n_core STATIC core/style.cpp core/dom.cpp core/css.cpp core/layout_build.cpp core/layout.cpp core/engine.cpp core/host.cpp core/pack.cpp core/headless.cpp core/app.cpp
   core/surface.cpp core/canvas.cpp core/webgl.cpp core/webhost.cpp core/system.cpp core/store.cpp core/audio.cpp core/audio_out.cpp core/host_media.cpp core/frames.cpp core/edit.cpp core/surface_cairo.cpp core/gl_egl.cpp
   js/engine_quickjs.cpp js/engine_jsc.cpp js/engine_v8.cpp js/js_select.cpp ${RT_OUT})
+if(MSVC)  # MSVC 19.44 se cae (error interno) al optimizar engine.cpp con información de depuración: ese archivo va sin ella
+  set_source_files_properties(core/engine.cpp PROPERTIES VS_SETTINGS "DebugInformationFormat=None")
+endif()
 target_include_directories(w2n_core PUBLIC core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(w2n_core PUBLIC w2n_third)
 if(W2N_AOT_DIR)
