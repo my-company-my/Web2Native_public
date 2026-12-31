@@ -20,6 +20,15 @@ class IosBackend;
 @implementation W2NScroll
 - (BOOL)touchesShouldCancelInContentView:(UIView*)v { return [v isKindOfClass:UIButton.class] || [super touchesShouldCancelInContentView:v]; }
 @end
+/** <textarea> con line-height: el cursor ocupa su renglón. UIKit lo sube según NSBaselineOffset. */
+@interface W2NArea : UITextView @property(nonatomic) CGFloat line; @end
+@implementation W2NArea
+- (CGRect)caretRectForPosition:(UITextPosition*)p {
+    CGRect r = [super caretRectForPosition:p]; if (self.line <= 0) return r; NSLayoutManager* m = self.layoutManager; NSUInteger n = self.textStorage.length, c = (NSUInteger)std::max<NSInteger>(0, [self offsetFromPosition:self.beginningOfDocument toPosition:p]);
+    CGRect f = !n || (c >= n && [self.textStorage.string hasSuffix:@"\n"]) ? m.extraLineFragmentRect : [m lineFragmentRectForGlyphAtIndex:[m glyphIndexForCharacterAtIndex:std::min(c, n - 1)] effectiveRange:NULL];
+    r.origin.y = f.origin.y + self.textContainerInset.top; r.size.height = self.line; return r;
+}
+@end
 @interface W2NBox : UIView <UITextFieldDelegate, UITextViewDelegate, UITableViewDataSource, UITableViewDelegate, UIScrollViewDelegate> {
 @public
     IosBackend* be; ViewId vid; ViewKind kind; ViewStyle style; ControlState ctl; TableData table; TextContent text; w2n::Rect frameIn; float inset[4]; bool plain, quiet, rootScroll; ObjectFit fit;
@@ -174,7 +183,8 @@ void IosBackend::configure(UIView* k, const ControlState& c, W2NBox* t) {
 - (void)scrollViewDidScroll:(UIScrollView*)s { if (!be || !be->engine || s != self.inner) return; char b[64]; snprintf(b, sizeof b, "%g,%g", s.contentOffset.x + s.adjustedContentInset.left, s.contentOffset.y + s.adjustedContentInset.top); be->engine->onAction(vid, Action::Scroll, b, 0); if (be) be->didFlush(); }
 - (void)buildControl {
     if (kind == ViewKind::Table) { UITableView* t = (UITableView*)self.inner; if (!t) { t = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain]; t.dataSource = self; t.delegate = self; t.scrollEnabled = NO; t.rowHeight = 44; t.sectionHeaderTopPadding = 0; self.inner = t; [self addSubview:t]; } [t reloadData]; return; } plain = !ctl.native;
-    if (kind == ViewKind::TextArea) { UITextView* t = (UITextView*)self.inner; if (!t) { t = [UITextView new]; t.delegate = self; self.inner = t; [self addSubview:t]; } t.font = font(ctl.family, ctl.fontSize, ctl.weight, ctl.italic); t.textColor = color(ctl.color); t.editable = ctl.enabled && !ctl.readOnly; if (![t.text isEqualToString:str(ctl.text)]) t.text = str(ctl.text); t.backgroundColor = plain ? UIColor.clearColor : UIColor.secondarySystemBackgroundColor; t.layer.cornerRadius = plain ? 0 : 8; t.textContainerInset = plain ? UIEdgeInsetsZero : UIEdgeInsetsMake(8, 4, 8, 4); if (plain) t.textContainer.lineFragmentPadding = 0;
+    if (kind == ViewKind::TextArea) { UITextView* t = (UITextView*)self.inner; if (!t) { t = [W2NArea new]; t.delegate = self; self.inner = t; [self addSubview:t]; } t.font = font(ctl.family, ctl.fontSize, ctl.weight, ctl.italic); t.textColor = color(ctl.color); t.editable = ctl.enabled && !ctl.readOnly; if (![t.text isEqualToString:str(ctl.text)]) t.text = str(ctl.text); t.backgroundColor = plain ? UIColor.clearColor : UIColor.secondarySystemBackgroundColor; t.layer.cornerRadius = plain ? 0 : 8; t.textContainerInset = plain ? UIEdgeInsetsZero : UIEdgeInsetsMake(8, 4, 8, 4); if (plain) t.textContainer.lineFragmentPadding = 0;
+        ((W2NArea*)t).line = ctl.lineHeight;
         if (ctl.lineHeight > 0 && t.font) { NSMutableParagraphStyle* q = [NSMutableParagraphStyle new]; q.minimumLineHeight = q.maximumLineHeight = ctl.lineHeight; q.alignment = t.textAlignment; NSMutableDictionary* a = [NSMutableDictionary dictionaryWithObjectsAndKeys:t.font, NSFontAttributeName, q, NSParagraphStyleAttributeName, @((ctl.lineHeight - t.font.lineHeight) / 2), NSBaselineOffsetAttributeName, nil]; if (t.textColor) a[NSForegroundColorAttributeName] = t.textColor; t.typingAttributes = a; if (t.textStorage.length && !t.markedTextRange) [t.textStorage setAttributes:a range:NSMakeRange(0, t.textStorage.length)]; }
         return; }
     if (kind == ViewKind::Progress) { bool ind = [self.inner isKindOfClass:UIActivityIndicatorView.class]; if (!self.inner || ind != ctl.indeterminate) { [self.inner removeFromSuperview]; self.inner = ctl.indeterminate ? [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium] : [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault]; [self addSubview:self.inner]; } if (ctl.indeterminate) [(UIActivityIndicatorView*)self.inner startAnimating]; else ((UIProgressView*)self.inner).progress = (ctl.value - ctl.min) / std::max(1e-6f, ctl.max - ctl.min); return; }
