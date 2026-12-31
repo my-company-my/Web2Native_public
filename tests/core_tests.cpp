@@ -150,6 +150,10 @@ static void passThrough() {  // el resaltado que va encima de un <textarea> no p
     T t({{"index.html", "<div id=a style='pointer-events:none'>x</div><div id=b>y</div>"}}, ""); t.e->flush();
     auto sel = [&](const char* i) { auto& v = t.be.views.at(t.view(i)); return (v.kids.empty() ? v : t.be.views.at(v.kids[0])).text.selectable; }; EQ(sel("a"), false); EQ(sel("b"), true);
 }
+static void buttonText() {  // como en el navegador, el texto de un botón no se selecciona (y así Android puede recortarlo con «…»)
+    T t({{"index.html", "<button id=a style='background:red'>x</button><button id=b style='background:red;user-select:text'>y</button>"}}, ""); t.e->flush();
+    auto sel = [&](const char* i) { auto& v = t.be.views.at(t.view(i)); return (v.kids.empty() ? v : t.be.views.at(v.kids[0])).text.selectable; }; EQ(sel("a"), false); EQ(sel("b"), true);
+}
 static void percentInFlexItem() {  // un alto propio es definido: sus hijos usan el porcentaje aunque el contenedor flex tenga alto automático
     T t({{"index.html", "<style>body{margin:0}.c{display:flex;flex-direction:column}.k{height:150px}.w{height:100%}</style><div class=c><div class=k><div id=a class=w></div></div></div><div class=c><div><div id=b class=w>x</div></div></div>"}}, ""); t.e->flush();
     EQ(t.be.views.at(t.view("a")).frame.h, 150.0f); CHECK(t.be.views.at(t.view("b")).frame.h > 0);
@@ -195,4 +199,4 @@ int main(int c, char** v) {
     self = fs::absolute(v[0]); std::string me = self.stem().string();
     if (me == "echo") { for (int i = 1; i < c; i++) std::cout << (i > 1 ? " " : "") << v[i]; std::cout << "\n"; return 0; }
     if (me == "cat") { std::cout << std::cin.rdbuf(); return 0; }
-    if (c > 1) engine = v[1]; dom(); editing(); shadowAndFrames(); events(); timing(); nesting(); native(); perms(); pack(); rem(); modules(); leak(); flexText(); passThrough(); percentInFlexItem(); outline(); styleReuse(); std::cout << engine << ": " << total - bad << "/" << total << " comprobaciones correctas\n"; return bad != 0; }
+    if (c > 1) engine = v[1]; dom(); editing(); shadowAndFrames(); events(); timing(); nesting(); native(); perms(); pack(); rem(); modules(); leak(); flexText(); passThrough(); percentInFlexItem(); buttonText(); outline(); styleReuse(); std::cout << engine << ": " << total - bad << "/" << total << " comprobaciones correctas\n"; return bad != 0; }
