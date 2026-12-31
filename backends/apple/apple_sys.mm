@@ -17,9 +17,9 @@
 #import <IOKit/usb/IOUSBLib.h>
 #import <IOUSBHost/IOUSBHost.h>
 #include <dirent.h>
-#else
-#import <CoreHaptics/CoreHaptics.h>
 #endif
+#import <CoreHaptics/CoreHaptics.h>  // en macOS también: la vibración de los mandos
+#include <mach/mach_time.h>
 #include "../posix/serial.h"
 using namespace w2n; using namespace w2n::apple;
 

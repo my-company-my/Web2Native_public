@@ -16,7 +16,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
-#ifdef __APPLE__
+#if defined(__APPLE__) && __has_include(<IOKit/serial/ioss.h>)  // iOS no la trae
 #include <IOKit/serial/ioss.h>
 #endif
 namespace w2n {
@@ -26,7 +26,7 @@ public:
         int fd = ::open(path.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK); if (fd < 0) { err = "no se pudo abrir " + path + ": " + strerror(errno); return nullptr; } ioctl(fd, TIOCEXCL); termios t; if (tcgetattr(fd, &t)) { err = strerror(errno); ::close(fd); return nullptr; }
         cfmakeraw(&t); t.c_cflag |= CLOCAL | CREAD; t.c_cflag &= ~(CSIZE | CSTOPB | PARENB | PARODD | CRTSCTS); t.c_cflag |= bits == 7 ? CS7 : CS8; if (stop == 2) t.c_cflag |= CSTOPB; if (parity == "even") t.c_cflag |= PARENB; if (parity == "odd") t.c_cflag |= PARENB | PARODD; if (flow) t.c_cflag |= CRTSCTS; t.c_cc[VMIN] = 0; t.c_cc[VTIME] = 0;
         static const std::pair<int, speed_t> std_[] = {{300, B300}, {1200, B1200}, {2400, B2400}, {4800, B4800}, {9600, B9600}, {19200, B19200}, {38400, B38400}, {57600, B57600}, {115200, B115200}, {230400, B230400}}; speed_t sp = B9600; bool known = false; for (auto& x : std_) if (x.first == baud) { sp = x.second; known = true; } cfsetispeed(&t, sp); cfsetospeed(&t, sp); if (tcsetattr(fd, TCSANOW, &t)) { err = strerror(errno); ::close(fd); return nullptr; }
-#ifdef __APPLE__
+#ifdef IOSSIOSPEED
         if (!known) { speed_t v = (speed_t)baud; if (ioctl(fd, IOSSIOSPEED, &v) == -1) { err = "velocidad no admitida: " + std::to_string(baud); ::close(fd); return nullptr; } }
 #else
         if (!known) { err = "velocidad no admitida: " + std::to_string(baud); ::close(fd); return nullptr; }
