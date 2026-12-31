@@ -107,7 +107,7 @@ jobs:
       - name: Dependencias
         run: pip install pywinauto pillow && npm i -g esbuild
       - name: Compilar
-        run: set -o pipefail; mkdir -p out/internas; (cmake -B build/win -A x64 -DCMAKE_VS_GLOBALS=UseMultiToolTask=true -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG -Zi -FS" -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG -Zi -FS" -DCMAKE_EXE_LINKER_FLAGS_RELEASE="-DEBUG -OPT:REF -OPT:ICF" && cmake --build build/win --config Release -j 4) 2>&1 | tee out/internas/build.log
+        run: set -o pipefail; mkdir -p out/internas; (cmake -B build/win -A x64 -DCMAKE_VS_GLOBALS=UseMultiToolTask=true -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG -Zi -FS" -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG -Zi -FS" -DCMAKE_EXE_LINKER_FLAGS_RELEASE="-DEBUG -OPT:REF -OPT:ICF" && { cmake --build build/win --config Release -j 4 || { echo "== de uno en uno, para saber qué archivo falla"; cmake --build build/win --config Release --target w2n_core -j 1 -- -p:CL_MPCount=1; }; }) 2>&1 | tee out/internas/build.log
       - name: Núcleo (w2n_tests, solo CLI)
         if: ${{ !cancelled() }}
         run: set -o pipefail; mkdir -p out/internas; (cmake -B build/cli -A x64 -DW2N_CLI_ONLY=ON && cmake --build build/cli --config Release -j 4 && build/cli/Release/w2n_tests.exe) 2>&1 | tee out/internas/nucleo.log
