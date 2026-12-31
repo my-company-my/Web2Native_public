@@ -72,7 +72,6 @@ struct TextLayout { NSTextStorage* storage; NSLayoutManager* manager; NSTextCont
 TextMetrics measure(const TextContent& t, float maxW);
 float slack(const TextContent& t);                                 // holgura para el espacio que letter-spacing agrega tras la última letra
 int runAt(NSLayoutManager* lm, NSTextContainer* tc, NSTextStorage* ts, CGPoint p);
-float lineShift(NSLayoutManager* lm, NSUInteger c);                // cuánto más abajo se dibuja la línea del carácter c de donde la cree UIKit
 
 // Dibujo de fondo, bordes, degradados y sombras. bounds: border box.
 void drawBox(const ViewStyle& s, CGRect bounds);
