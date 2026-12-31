@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 #include "js.h"
+#include "pcm.h"
 namespace w2n {
 struct WebHost;
 // Salida de sonido. render(out, cuadros) llena muestras intercaladas y se llama desde el hilo de audio.
@@ -21,7 +22,7 @@ class AudioHost {
 public:
     using Event = std::function<void(uint32_t ctx, const char* kind, uint32_t node, std::string data)>;  // desde cualquier hilo
     AudioHost(std::shared_ptr<WebHost> h, std::string js, Event ev); ~AudioHost();
-    JsVal op(int code, std::vector<JsVal>& a); std::function<bool(const uint8_t*, size_t, AudioData&)> decode;  // decode: formatos del sistema (MP3, AAC…)
+    JsVal op(int code, std::vector<JsVal>& a); std::shared_ptr<PcmHub> hub = std::make_shared<PcmHub>(); std::function<bool(const uint8_t*, size_t, AudioData&)> decode;  // decode: formatos del sistema (MP3, AAC…)
 private:
     std::shared_ptr<WebHost> host_; std::string js_; Event ev_; std::map<uint32_t, std::shared_ptr<AudioGraph>> g_; std::map<uint32_t, std::shared_ptr<AudioData>> buf_; std::map<uint32_t, std::shared_ptr<void>> waves_; uint32_t next_ = 1;
 };

@@ -108,12 +108,16 @@ La CLI de escritorio debe compilarse con `-DW2N_SYSTEM_JS=ON`. V8 necesita adem�
 }
 ```
 
-Permisos: `fs.read`, `fs.write`, `dialog`, `window`, `menu`, `notification`, `clipboard`, `process:<programa>`, `external`. Lo que no está en la lista se bloquea.
+Permisos: `fs.read`, `fs.write`, `dialog`, `window`, `menu`, `notification`, `clipboard`, `process:<programa>`, `external`, `net`, `midi`, `midi:sysex`, `microphone`, `camera`, `bluetooth`, `usb`, `serial`, `hid`, `geolocation` y `speech`. Lo que no está en la lista se bloquea.
+
+- `"net:https://api.ejemplo.com"` permite un sitio. `"net"` los permite todos. No hay CORS: la lista decide.
+- Si el sistema también pide permiso, muestra su propio diálogo. `"permissionText": { "camera": "Para leer códigos QR." }` cambia el texto.
+- `w2n package` agrega cada permiso al manifiesto de Android y al `Info.plist`.
 
 - `fs.read` y `fs.write` dan acceso a la carpeta de datos de la app. `fs.read:<ruta>` agrega otra ruta.
 - Un archivo que la persona elige en un diálogo queda autorizado.
 - Los procesos se ejecutan sin shell. En Windows se rechazan los `.bat` y `.cmd`.
-- No se cargan scripts remotos.
+- No se cargan scripts remotos, salvo dentro de un `<iframe>`.
 
 ## API nativas
 
@@ -131,9 +135,23 @@ También hay `fs.readBytes`, `writeText`, `writeBytes`, `appendText`, `list`, `s
 
 ## Qué se soporta
 
-**CSS:** bloque, inline, Flexbox, Grid, tablas, `position` (también `sticky`), variables, `calc()`, `color-mix()`, herencia, especificidad, `!important`, `@layer`, anidamiento, `@media`, `prefers-color-scheme`, transiciones, `@keyframes`, transformaciones 2D, imágenes y degradados de fondo, sombras, `outline`, `clip-path`, `image-rendering`, `@font-face` y `@import` locales.
+**CSS:** bloque, inline, Flexbox, Grid, tablas, `float`, `position` (también `sticky`), `@container`, variables, `calc()`, `color-mix()`, herencia, especificidad, `!important`, `@layer`, anidamiento, `@media`, `prefers-color-scheme`, transiciones, `@keyframes`, transformaciones 2D, imágenes y degradados de fondo, sombras, `text-shadow`, `text-indent`, `filter`, `backdrop-filter`, `mix-blend-mode`, `::selection`, `outline`, `clip-path`, `image-rendering`, `@font-face` y `@import` locales.
 
 **API web:** Canvas 2D, `<svg>`, WebGL 1 y 2, Web Audio (con `AudioWorklet`), Web Workers, WebAssembly, eventos de puntero, táctiles y de rueda, `MutationObserver`, `ResizeObserver` e `IntersectionObserver`.
+
+| Grupo | API |
+|---|---|
+| Aparatos | Web MIDI (con SysEx), Gamepad, Web Bluetooth, WebUSB, Web Serial, WebHID |
+| Captura | `getUserMedia`, `MediaRecorder` (MP4 con AAC y H.264), `MediaStream` en Web Audio y `<video>` |
+| Red | `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`. El sistema hace el TLS |
+| Datos | IndexedDB, Cache, `localStorage` (SQLite), OPFS, selectores de archivos |
+| Sistema | `Notification`, `share`, `geolocation`, `wakeLock`, `mediaSession`, `vibrate`, voz a texto y texto a voz |
+| Elementos | `<audio>`, `<video>`, `<iframe>`, custom elements, shadow DOM, `popover`, `<dialog>` modal |
+| Edición | `contenteditable`, `Selection`, `Range`, `execCommand`, `beforeinput`, `TreeWalker` |
+
+**`contenteditable`** es una vista de texto nativa (`NSTextView`, `UITextView`, `EditText` o `RichEditBox`). El teclado, el dictado y la corrección son los del sistema. Cada cambio se repite en el DOM con las reglas de Chromium.
+
+**`<iframe>`** acepta archivos de la app, `srcdoc` y sitios con permiso `net:`. Un sitio remoto se copia al abrir (hasta 200 archivos), solo puede usar la red hacia su origen y guarda sus datos en una carpeta aparte.
 
 | | Canvas 2D y SVG | WebGL |
 |---|---|---|
@@ -153,19 +171,45 @@ El motor de Web Audio es C++ propio y es igual en todas las plataformas.
 
 **No se soporta:**
 
-- `float`, `@container`, `filter`, `backdrop-filter`, `mix-blend-mode`, `text-shadow`, `text-indent` y `::selection`.
-- `<video>`, `<audio>`, `<iframe>`, custom elements, IndexedDB y `XMLHttpRequest`.
-- `fetch()` a la red y `WebSocket`. `fetch()` solo lee archivos de la app.
-- Micrófono, cámara y Web MIDI. `MessagePort` no se puede transferir.
+- `contentDocument` de un `<iframe>` (es `null`; usa `postMessage`).
+- Custom elements con `extends` (`is="…"`).
+- Imágenes, campos y otras vistas dentro de un `contenteditable`; un `<span contenteditable>` en línea.
+- Mostrar una selección que abarca varios bloques fuera de un editor. `Selection` y `Range` sí la calculan.
+- `Element.animate`, `<video poster>` y transferir un `MessagePort`.
 - Módulos ES sin compilar con JavaScriptCore. Los proyectos que pasan por esbuild sí funcionan.
 - Procesos y menús en iOS; elegir carpetas en Android.
-- En Windows: borde `double` (se dibuja sólido) y `clip-path` que no sea `inset()`.
+- `word-break: break-all` se trata como `break-word` en macOS, iOS y Android.
+
+**Con diferencias:**
+
+- `text-shadow` con desenfoque en Windows: son copias tenues del texto, no un desenfoque real.
+- `filter` y `backdrop-filter` en iOS: el núcleo calcula una imagen cuando cambia la página, no en cada cuadro del sistema.
+- `reset()` de WebUSB en Windows solo reinicia los canales.
 
 Un `<table>` es una tabla nativa si solo tiene texto. Con `colspan`, `rowspan` o controles dentro, usa el layout web y muestra un aviso.
 
+## Velocidad
+
+- Un cambio en el DOM recalcula solo los estilos, las cajas y las vistas que dependen de él.
+- El `.w2n` guarda los scripts compilados para QuickJS. Al abrir no se analiza su texto. JavaScriptCore y V8 usan el texto.
+- Una página sin scripts no crea el motor de JS.
+
+Medido en Linux sin pantalla, con QuickJS, desde abrir el `.w2n` hasta la primera vista:
+
+| Prueba | 1.1 | 1.2 |
+|---|---|---|
+| HyperDAW | 142 ms | 20 ms |
+| Emulador MTV3700 | 54 ms | 26 ms |
+| TELAR (web) | 46 ms | 17 ms |
+| TELAR 3D | 79 ms | 15 ms |
+| Página de 1500 filas que hace 1500 cambios | 1540 ms | 490 ms |
+| 20 cambios de texto con medida en esa página | 1079 ms | 31 ms |
+
+La memoria queda casi igual. El emulador MTV3700 usa más (23 a 32 MB) porque su script compilado también se carga.
+
 ## Formato .w2n
 
-El archivo se abre con mmap. Contiene la tabla de textos, el DOM plano, las reglas CSS ya analizadas, los estilos iniciales resueltos y los recursos.
+El archivo se abre con mmap. Contiene la tabla de textos, el DOM plano, las reglas CSS ya analizadas, los estilos iniciales resueltos, los scripts compilados y los recursos. Un archivo de la versión 1.1 se debe compilar otra vez.
 Los estilos precalculados se usan solo si coinciden la plataforma, el tamaño de letra y los media queries. Si no, se resuelven desde las reglas.
 
 ## Exportar
@@ -181,22 +225,29 @@ Los estilos precalculados se usan solo si coinciden la plataforma, el tamaño de
 ## Pruebas
 
 ```sh
-./build/w2n_tests                                          # núcleo (Linux)
-python3 tests/layout_vs_chromium.py build/w2n 600 7        # layout contra Chromium (Playwright)
-python3 tests/web_vs_chromium.py build/w2n_probe quickjs   # 46 pruebas de API web contra Chromium
-python3 tests/scene_vs_chromium.py nombre=captura.png      # escena de dibujo de 16 celdas contra Chromium
+./build/w2n_tests                                           # núcleo (Linux)
+./build/w2n_incremental 300 7                               # actualización parcial contra completa, con cambios al azar
+python3 tests/layout_vs_chromium.py build/w2n 600 7         # layout contra Chromium (Playwright). FLOATS=1 agrega floats
+python3 tests/typing_vs_chromium.py build/w2n_typing        # las mismas teclas en un contenteditable
+python3 tests/web_vs_chromium.py build/w2n_probe quickjs          # 47 pruebas de API web contra Chromium
+python3 tests/scene_vs_chromium.py nombre=captura.png       # escena de dibujo de 16 celdas contra Chromium
 ```
 
-`w2n_probe` abre la app sin pantalla y con reloj real: `w2n_probe <carpeta> <ms> <motor>`. Los motores `jsc` y `v8` se pueden probar si se compilaron. Las capturas de canvas necesitan `-DW2N_CAIRO=ON`.
+`w2n_probe` abre la app sin pantalla y con reloj real: `w2n_probe <carpeta> <ms> <motor>`. Los motores `jsc` y `v8` se pueden probar si se compilaron. Las capturas de canvas necesitan `-DW2N_CAIRO=ON`. `tests/devices` se abre con `w2n_probe_sys`, que usa un sistema simulado (`fake_system.h`).
 
 ### Estado de cada parte
 
 | Parte | Verificación |
 |---|---|
-| Núcleo y JS | 157/157 con QuickJS en Linux; 150/150 sin cairo. Antes, con 116 pruebas: V8 y JSC en Linux con ASan y UBSan |
-| API web contra Chromium | QuickJS 45/46 en Linux, macOS, iOS, Android y Windows (no tiene WebAssembly). Antes, con 42 pruebas: JSC 42/42, V8 41/42 (la versión usada no tiene `ArrayBuffer.transfer`) |
+| Núcleo y JS | 188/188 con QuickJS en Linux con cairo |
+| Actualización parcial | 4200 cambios al azar: las vistas quedan igual que con una actualización completa |
+| API web contra Chromium | QuickJS 46/47 en Linux (no tiene WebAssembly) |
+| Datos | IndexedDB, Cache y OPFS: 27/27 iguales a Chromium con QuickJS |
+| Red | Antes de unir las versiones: Android 41/44 y Wine 43/44 iguales a Chromium, contra un servidor local y sin TLS. Falta repetirlo |
+| Edición | 44/44 secuencias de teclas iguales a Chromium con la vista simulada. Antes de unir las versiones, también con `EditText` de Android y `NSTextView` de GNUstep |
+| Aparatos y captura | La parte de JS: 25/25 con un sistema simulado. MIDI, Bluetooth, USB, HID, cámara y micrófono: falta probar con aparatos reales |
 | Lector de `.w2n` | 7500 archivos corruptos con ASan y UBSan, sin errores de memoria |
-| Layout | 660/660 páginas y 15566/15566 cajas iguales a Chromium 161 (tolerancia de 0.6 px). Prueba al azar más larga: 2457 de 2460 páginas |
+| Layout | 706/707 páginas y 15784/15804 cajas iguales a Chromium 159 (tolerancia de 0.6 px) |
 | Texto en macOS e iOS | `w2n_apple_text`: 114/114. Línea base y alto de línea contra la tinta que dibuja TextKit |
 | React | Plantilla, `.jsx` desde HTML, dependencias de npm, Tailwind 3 y 4, recarga al guardar y paquete de Android |
 | Android | Emulador con Android 14: compila con Gradle, abre y completa los recorridos de `tests/`. Con las apps de prueba (versión anterior) faltaba un botón en una; corregido, falta repetirlo. Falta un dispositivo real |
@@ -205,8 +256,10 @@ python3 tests/scene_vs_chromium.py nombre=captura.png      # escena de dibujo de
 | Windows | Windows Server 2022 con Visual Studio y Windows App SDK 1.6: compila, abre y completa los recorridos. WebGL se probó con Mesa, sin GPU |
 | Exportadores | Android: enlazado con aapt2 y dibujado. XAML: tipos y atributos revisados. Storyboard: XML y referencias. SwiftUI: sin compilar |
 
-Diferencias conocidas de layout: Chromium redondea a 1/64 px, y a veces parte una línea que aquí cabe justa. El ancho intrínseco de columnas con `wrap` anidadas también puede cambiar.
+Wine no implementa capas, líneas punteadas ni algunas curvas de Direct2D. Esas partes de Windows no están verificadas.
+
+Diferencias conocidas de layout: Chromium redondea a 1/64 px, y a veces parte una línea que aquí cabe justa. También pueden cambiar el tamaño intrínseco de columnas con `wrap` anidadas, las líneas base con `wrap-reverse` y el texto que no cabe junto a un float dentro de una caja muy estrecha.
 
 ## Código
 
-`core/` CSS, layout y motor · `js/` DOM y adaptadores de JS · `backends/` una carpeta por sistema · `cli/` comandos, empaquetado y exportadores · `third_party/` lexbor (Apache 2.0) y QuickJS-ng (MIT), cada uno con su licencia.
+`core/` CSS, layout y motor · `js/` DOM y adaptadores de JS · `backends/` una carpeta por sistema · `cli/` comandos, empaquetado y exportadores · `third_party/` lexbor (Apache 2.0) y QuickJS-ng (MIT) y SQLite (dominio público), cada uno con su licencia. QuickJS tiene un cambio marcado con `Web2Native`: las funciones de un script comparten su texto en memoria.

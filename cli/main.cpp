@@ -14,7 +14,7 @@
 #include "self.h"
 using namespace w2n; namespace fs = std::filesystem;
 
-static const char* kHelp = R"(Web2Native 1.1.0 — HTML + CSS + JS con controles nativos
+static const char* kHelp = R"(Web2Native 1.2.0 — HTML + CSS + JS con controles nativos
 
 Uso:
   w2n new <carpeta> [--react]                crea un proyecto de ejemplo
@@ -56,7 +56,7 @@ int main(int argc, char** argv) {
 #endif
     std::vector<std::string> pos; std::map<std::string, std::string> opt; static const char* withVal[] = {"-o", "--target", "--js", "--page", "--size", "--to"};
     for (int i = 1; i < argc; i++) { std::string a = argv[i]; if (a.rfind("-psn_", 0) == 0) continue; bool v = std::find_if(std::begin(withVal), std::end(withVal), [&](const char* w) { return a == w; }) != std::end(withVal); if (v) { if (i + 1 >= argc) return fail("falta el valor de " + a); opt[a] = argv[++i]; } else if (a[0] == '-') { if (a != "--dark" && a != "--react" && a != "--js-aot-only" && a != "--yes" && a != "-h" && a != "--help" && a != "--version") return fail("opción desconocida: " + a); opt[a] = "1"; } else pos.push_back(a); }
-    if (opt.count("--version")) { std::cout << "Web2Native 1.1.0 (JS: " << jsEnginesAvailable() << ")\n"; return 0; }
+    if (opt.count("--version")) { std::cout << "Web2Native 1.2.0 (JS: " << jsEnginesAvailable() << ")\n"; return 0; }
     // Dentro de una app empaquetada no hay argumentos: abre el .w2n incluido.
     if (pos.empty() && !opt.count("-h") && !opt.count("--help")) { std::string c = ownPack(), err; if (!c.empty()) { AppConfig cfg; if (!openApp(c, "", cfg, err)) return fail(err);
 #ifdef W2N_HAS_UI

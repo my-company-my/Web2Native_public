@@ -3,7 +3,7 @@
 import json, os, random, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from playwright.sync_api import sync_playwright
-DEPTH = int(os.environ.get('DEPTH', 3)); W2N = os.path.abspath(sys.argv[1]); N = int(sys.argv[2]) if len(sys.argv) > 2 else 200; SEED = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+FLOATS = bool(os.environ.get('FLOATS')); DEPTH = int(os.environ.get('DEPTH', 3)); W2N = os.path.abspath(sys.argv[1]); N = int(sys.argv[2]) if len(sys.argv) > 2 else 200; SEED = int(sys.argv[3]) if len(sys.argv) > 3 else 1
 HERE = os.path.dirname(os.path.abspath(__file__)); TMP = tempfile.mkdtemp(); W, H = 800, 600
 subprocess.run([sys.executable, os.path.join(HERE, 'make_ahem.py'), TMP + '/t.ttf'], check=True)
 HEAD = '<!doctype html><meta charset=utf-8><style>@font-face{font-family:W2NTest;src:url(t.ttf)}*{margin:0;padding:0}html{font:16px W2NTest}body{font:16px W2NTest;line-height:normal}td,th{font-weight:400;text-align:left;vertical-align:baseline}table{appearance:none;border-spacing:0}button{appearance:none;font:inherit;border:0}%s</style><body data-t=body>%s'
@@ -29,6 +29,8 @@ class Rnd:
         if s.ch(.4): c.append('box-sizing:border-box')
         if s.ch(.08): c.append('overflow:hidden')
         if s.ch(.08): c.append('position:relative;left:%dpx;top:%dpx' % (s.r.randint(-9, 9), s.r.randint(-9, 9)))
+        if FLOATS and parent == 'block' and s.ch(.3): c.append('float:' + s.pick('left', 'right'))
+        if FLOATS and parent == 'block' and s.ch(.12): c.append('clear:' + s.pick('left', 'right', 'both'))
         if parent == 'flex':
             if s.ch(.4): c.append('flex:' + s.pick('1', '2', '0 1 auto', '1 1 100px', 'none', '1 0 0', '3 2 50px'))
             if s.ch(.15): c.append('align-self:' + s.pick('flex-start', 'center', 'flex-end', 'stretch', 'baseline'))

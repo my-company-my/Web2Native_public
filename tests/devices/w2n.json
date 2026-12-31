@@ -1,0 +1,1 @@
+{ "name": "Dispositivos", "permissions": ["midi", "midi:sysex", "microphone", "camera", "bluetooth", "usb", "serial", "hid", "geolocation", "speech", "notification"] }

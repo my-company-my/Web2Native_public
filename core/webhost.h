@@ -3,10 +3,12 @@
 #include <atomic>
 #include <mutex>
 #include "engine.h"
+#include "store.h"
+#include "system.h"
 namespace w2n {
 struct BlobStore { std::mutex m; std::map<std::string, std::pair<std::string, std::shared_ptr<std::string>>> all; std::shared_ptr<std::string> get(const std::string& u, std::string* type = nullptr) { std::lock_guard<std::mutex> l(m); auto i = all.find(u); if (i == all.end()) return nullptr; if (type) *type = i->second.first; return i->second.second; } };
 struct WebHost {
-    std::shared_ptr<Resources> res; std::string base, dataDir; Platform platform = Platform::Headless; std::shared_ptr<BlobStore> blobs = std::make_shared<BlobStore>();
+    std::shared_ptr<Resources> res; std::string base, dataDir; Platform platform = Platform::Headless; std::shared_ptr<BlobStore> blobs = std::make_shared<BlobStore>(); std::shared_ptr<const Manifest> man; std::shared_ptr<SysLink> link; std::shared_ptr<SysSessions> sys; std::shared_ptr<Store> store; Store& data();  // store: se abre con el primer uso
     bool op(const std::string& op, std::vector<JsVal>& a, JsVal& out);          // false: la operación no es común
     bool source(const std::string& url, std::string& src);                         // texto de un script de la app, blob: o data:
 };

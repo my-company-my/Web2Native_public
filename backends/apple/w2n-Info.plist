@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key><string>w2n</string>
+	<key>CFBundleIdentifier</key><string>dev.web2native.w2n</string>
+	<key>NSMicrophoneUsageDescription</key><string>La página que abriste con w2n usa el micrófono.</string>
+	<key>NSCameraUsageDescription</key><string>La página que abriste con w2n usa la cámara.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key><string>La página que abriste con w2n se conecta a dispositivos Bluetooth.</string>
+	<key>NSLocationWhenInUseUsageDescription</key><string>La página que abriste con w2n usa tu ubicación.</string>
+	<key>NSLocationUsageDescription</key><string>La página que abriste con w2n usa tu ubicación.</string>
+	<key>NSSpeechRecognitionUsageDescription</key><string>La página que abriste con w2n convierte tu voz en texto.</string>
+	<key>NSLocalNetworkUsageDescription</key><string>La página que abriste con w2n se conecta a tu red local.</string>
+	<key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>
+</dict>
+</plist>

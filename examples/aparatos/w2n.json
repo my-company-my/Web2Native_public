@@ -1,0 +1,6 @@
+{
+  "name": "Aparatos", "id": "com.web2native.aparatos", "version": "1.0.0", "main": "index.html",
+  "window": { "width": 720, "height": 640 },
+  "permissions": ["midi", "microphone", "camera", "notification", "net:https://api.github.com"],
+  "permissionText": { "microphone": "Para mostrar el nivel de sonido.", "camera": "Para mostrar la imagen." }
+}

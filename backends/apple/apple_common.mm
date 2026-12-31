@@ -194,20 +194,23 @@ NSLayoutManager* makeLayoutManager() { NSLayoutManager* m = [[W2NLayoutManager a
 void cssLines(NSLayoutManager*) {}
 NSLayoutManager* makeLayoutManager() { return [[NSLayoutManager alloc] init]; }
 #endif
+NSString* const kShadowsAttr = @"w2n.shadows";
 NSAttributedString* attributed(const TextContent& t) {
     NSMutableAttributedString* out = [[NSMutableAttributedString alloc] init]; NSMutableParagraphStyle* ps = [[NSMutableParagraphStyle alloc] init];
     ps.alignment = t.align == TextAlign::Center ? NSTextAlignmentCenter : t.align == TextAlign::Right || t.align == TextAlign::End ? NSTextAlignmentRight : t.align == TextAlign::Justify ? NSTextAlignmentJustified : NSTextAlignmentLeft;
 #ifdef W2N_GNUSTEP
     if (t.lineHeight > 0) { ps.minimumLineHeight = t.lineHeight; ps.maximumLineHeight = t.lineHeight; }
 #endif
+    ps.firstLineHeadIndent = t.indent;
     ps.lineBreakMode = NSLineBreakByWordWrapping;  // Cocoa ya parte las palabras que no caben solas en una línea; NSLineBreakByCharWrapping las parte siempre
     int i = 0;
     for (auto& r : t.runs) {
         W2NFont* f = font(r.family, r.size, r.weight, r.italic); NSMutableDictionary* a = [NSMutableDictionary dictionary]; [a setObject:f forKey:NSFontAttributeName]; [a setObject:color(r.color) forKey:NSForegroundColorAttributeName]; [a setObject:ps forKey:NSParagraphStyleAttributeName]; [a setObject:[NSNumber numberWithInt:i++] forKey:kRunAttr];
         if (!r.background.transparent()) [a setObject:color(r.background) forKey:NSBackgroundColorAttributeName]; if (r.deco & DecoUnderline) [a setObject:[NSNumber numberWithInt:NSUnderlineStyleSingle] forKey:NSUnderlineStyleAttributeName]; if (r.deco & DecoLineThrough) [a setObject:[NSNumber numberWithInt:NSUnderlineStyleSingle] forKey:NSStrikethroughStyleAttributeName]; if (r.letterSpacing) [a setObject:[NSNumber numberWithDouble:r.letterSpacing] forKey:NSKernAttributeName];
+        if (!r.shadow.empty()) { auto& h = r.shadow[0]; NSShadow* k = [[NSShadow alloc] init]; [k setShadowOffset:CGSizeMake(h.x, W2N_MAC ? -h.y : h.y)]; [k setShadowBlurRadius:h.blur]; [k setShadowColor:color(h.color)]; [a setObject:k forKey:NSShadowAttributeName]; if (r.shadow.size() > 1) { NSMutableArray* l = [NSMutableArray array]; for (size_t q = 1; q < r.shadow.size(); q++) { auto& e = r.shadow[q]; NSShadow* z = [[NSShadow alloc] init]; [z setShadowOffset:CGSizeMake(e.x, e.y)]; [z setShadowBlurRadius:e.blur]; [z setShadowColor:color(e.color)]; [l addObject:z]; } [a setObject:l forKey:kShadowsAttr]; } }
         CGFloat rise = r.rise;
 #ifdef W2N_GNUSTEP
-        if (t.lineHeight > 0 && r.attachment < 0) rise += (t.lineHeight - naturalLine(f)) / 2;
+        if (t.lineHeight > 0 && t.paras.empty() && r.attachment < 0) rise += (t.lineHeight - naturalLine(f)) / 2;
 #else
         [a setObject:[NSNumber numberWithDouble:t.lineHeight] forKey:kLineAttr];
 #endif
@@ -222,6 +225,10 @@ NSAttributedString* attributed(const TextContent& t) {
             [a setObject:ta forKey:NSAttachmentAttributeName]; [out appendAttributedString:[[NSAttributedString alloc] initWithString:@"\uFFFC" attributes:a]]; continue;
         }
         [out appendAttributedString:[[NSAttributedString alloc] initWithString:str(r.text) attributes:a]];
+    }
+    NSUInteger at = 0, n = [out length]; NSString* all = [out string]; for (auto& p : t.paras) {  // editor: cada párrafo tiene su propio estilo
+        NSUInteger e = at; while (e < n && [all characterAtIndex:e] != '\n') e++; if (e < n) e++; if (e == at) break; NSRange r = NSMakeRange(at, e - at); NSMutableParagraphStyle* q = [[NSMutableParagraphStyle alloc] init]; q.alignment = p.align == TextAlign::Center ? NSTextAlignmentCenter : p.align == TextAlign::Right || p.align == TextAlign::End ? NSTextAlignmentRight : p.align == TextAlign::Justify ? NSTextAlignmentJustified : NSTextAlignmentLeft; q.lineBreakMode = ps.lineBreakMode; q.firstLineHeadIndent = p.first; q.headIndent = p.left; q.paragraphSpacingBefore = at ? p.before : 0;  /* TextKit ignora la separación de la primera línea: es un margen de la vista */ if (p.line > 0) { q.minimumLineHeight = p.line; q.maximumLineHeight = p.line; }
+        [out addAttribute:NSParagraphStyleAttributeName value:q range:r]; if (p.line > 0) for (NSUInteger i = at; i < e;) { NSRange k; W2NFont* f = [out attribute:NSFontAttributeName atIndex:i effectiveRange:&k]; NSUInteger z = std::min(e, NSMaxRange(k)); [out addAttribute:NSBaselineOffsetAttributeName value:[NSNumber numberWithDouble:(p.line - naturalLine(f)) / 2] range:NSMakeRange(i, z - i)]; i = z; } at = e;
     }
     return out;
 }
@@ -249,11 +256,35 @@ TextMetrics measure(const TextContent& t, float maxW) {
     [l.storage setAttributedString:s]; [l.manager glyphRangeForTextContainer:l.container]; NSUInteger g = 0, n = [l.manager numberOfGlyphs]; bool first = true; CGFloat bottom = 0, wd = 0;
     while (g < n) { NSRange r; CGRect fr = [l.manager lineFragmentRectForGlyphAtIndex:g effectiveRange:&r]; if (!r.length) break; CGRect us = [l.manager lineFragmentUsedRectForGlyphAtIndex:g effectiveRange:NULL]; float bl = fr.origin.y + baseOf(l.manager, g); if (first) m.firstBaseline = bl; first = false; m.lastBaseline = bl; bottom = std::max(bottom, (CGFloat)(fr.origin.y + fr.size.height)); wd = std::max(wd, us.size.width); g = r.location + r.length; }
     NSUInteger pos = 0; for (auto& r : t.runs) { if (r.attachment < 0) { pos += [str(r.text) length]; continue; } NSUInteger gi = [l.manager glyphRangeForCharacterRange:NSMakeRange(pos, 1) actualCharacterRange:NULL].location; if (gi < n) { CGRect fr = [l.manager lineFragmentRectForGlyphAtIndex:gi effectiveRange:NULL]; CGPoint p = [l.manager locationForGlyphAtIndex:gi]; auto& a = t.attachments[r.attachment]; CGFloat x = fr.origin.x + p.x; if (inf && t.align != TextAlign::Start && t.align != TextAlign::Left) x -= fr.origin.x + [l.manager lineFragmentUsedRectForGlyphAtIndex:gi effectiveRange:NULL].origin.x; m.attachments[r.attachment] = {(float)x, (float)(fr.origin.y + baseOf(l.manager, gi) - a.baseline), a.w, a.h}; bottom = std::max(bottom, (CGFloat)(m.attachments[r.attachment].y + a.h)); } pos++; }
-    if ([l.manager extraLineFragmentRect].size.height > 0) bottom = std::max(bottom, (CGFloat)(CGRectGetMaxY([l.manager extraLineFragmentRect]))); m.w = ceil(wd); m.h = ceil(bottom * 2) / 2; return m;
+    if ([l.manager extraLineFragmentRect].size.height > 0) bottom = std::max(bottom, (CGFloat)(CGRectGetMaxY([l.manager extraLineFragmentRect]))); if (!t.paras.empty()) { float k = t.paras[0].before; bottom += k; m.firstBaseline += k; m.lastBaseline += k; for (auto& a : m.attachments) a.y += k; } m.w = ceil(wd); m.h = ceil(bottom * 2) / 2; return m;
 }
 int runAt(NSLayoutManager* lm, NSTextContainer* tc, NSTextStorage* ts, CGPoint p) {
     if (![lm numberOfGlyphs]) return -1; NSUInteger g = [lm glyphIndexForPoint:p inTextContainer:tc]; CGRect r = [lm boundingRectForGlyphRange:NSMakeRange(g, 1) inTextContainer:tc]; if (!CGRectContainsPoint(CGRectInset(r, -1, -1), p)) return -1; NSUInteger c = [lm characterIndexForGlyphAtIndex:g]; if (c >= [ts length]) return -1; NSNumber* n = [ts attribute:kRunAttr atIndex:c effectiveRange:NULL]; return n ? [n intValue] : -1;
 }
+
+}  // namespace w2n::apple
+// NSShadow admite una sombra por tramo. Las demás se pintan antes que el texto, de atrás hacia delante: los glifos se dibujan fuera de la vista y solo cae su sombra.
+#ifdef W2N_GNUSTEP
+@interface W2NShadowLayout : NSLayoutManager @end
+#else
+@interface W2NShadowLayout : W2NLayoutManager @end
+#endif
+@implementation W2NShadowLayout
+- (void)drawGlyphsForGlyphRange:(NSRange)g atPoint:(CGPoint)o {
+#ifndef W2N_GNUSTEP
+    NSTextStorage* ts = self.textStorage; NSRange cr = [self characterRangeForGlyphRange:g actualGlyphRange:NULL]; __block NSUInteger most = 0; [ts enumerateAttribute:w2n::apple::kShadowsAttr inRange:cr options:0 usingBlock:^(id v, NSRange r, BOOL* s) { most = MAX(most, [v count]); }];
+#if W2N_MAC
+    CGContextRef c = NSGraphicsContext.currentContext.CGContext;
+#else
+    CGContextRef c = UIGraphicsGetCurrentContext();
+#endif
+    CGAffineTransform m = CGContextGetCTM(c); CGFloat sx = hypot(m.a, m.b), up = m.d < 0 ? -1 : 1; for (NSUInteger i = most; i-- > 0;) [ts enumerateAttribute:w2n::apple::kShadowsAttr inRange:cr options:0 usingBlock:^(id v, NSRange r, BOOL* s) { if (i >= [v count]) return; NSShadow* h = v[i]; const CGFloat far = 20000; CGContextSaveGState(c); CGContextSetShadowWithColor(c, CGSizeMake((h.shadowOffset.width + far) * sx, h.shadowOffset.height * sx * up), h.shadowBlurRadius * sx, [(id)h.shadowColor CGColor]); [super drawGlyphsForGlyphRange:[self glyphRangeForCharacterRange:r actualCharacterRange:NULL] atPoint:CGPointMake(o.x - far, o.y)]; CGContextRestoreGState(c); }];
+#endif
+    [super drawGlyphsForGlyphRange:g atPoint:o];
+}
+@end
+namespace w2n::apple {
+NSLayoutManager* newLayoutManager() { NSLayoutManager* m = [[W2NShadowLayout alloc] init]; cssLines(m); return m; }
 
 // ================================================================ dibujo
 #if W2N_MAC
@@ -326,3 +357,32 @@ void drawImage(W2NImage* img, CGRect r, ObjectFit fit, bool pixelated) {
 CGAffineTransform transformFor(const ViewStyle& s, CGFloat w, CGFloat h) { const float* m = s.transform; CGFloat cx = w / 2, cy = h / 2; CGAffineTransform t; t.a = m[0]; t.b = m[1]; t.c = m[2]; t.d = m[3]; t.tx = cx - (m[0] * cx + m[2] * cy) + m[4]; t.ty = cy - (m[1] * cx + m[3] * cy) + m[5]; return t; }
 std::string dataDir(const std::string& app) { NSArray* a = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES); NSString* p = [([a count] ? [a objectAtIndex:0] : NSTemporaryDirectory()) stringByAppendingPathComponent:str(app)]; [[NSFileManager defaultManager] createDirectoryAtPath:p withIntermediateDirectories:YES attributes:nil error:NULL]; return str(p); }
 }  // namespace w2n::apple
+
+// ================================================================ edición
+#if W2N_MAC
+#define W2N_TV(v) ((NSTextView*)(v))
+#else
+#define W2N_TV(v) ((UITextView*)(v))
+#endif
+void w2nSelect(id view, int a, int b) { NSUInteger n = [[W2N_TV(view) textStorage] length]; NSUInteger x = std::min<NSUInteger>(n, std::max(0, a)), y = std::min<NSUInteger>(n, std::max(a, b)); NSRange r = NSMakeRange(x, y - x), c = [W2N_TV(view) selectedRange]; if (c.location != r.location || c.length != r.length) [W2N_TV(view) setSelectedRange:r]; }
+@implementation W2NEdits
+- (void)changed:(NSTextStorage*)ts range:(NSRange)r delta:(NSInteger)d { if (quiet) return; if (log.empty()) [self performSelectorOnMainThread:@selector(flush) withObject:nil waitUntilDone:NO]; log.push_back({(int)r.location, (int)((NSInteger)r.length - d), w2n::apple::str([[ts string] substringWithRange:r])}); }
+#ifdef W2N_GNUSTEP
+- (void)textStorageDidProcessEditing:(NSNotification*)n { NSTextStorage* ts = [n object]; if ([ts editedMask] & NSTextStorageEditedCharacters) [self changed:ts range:[ts editedRange] delta:[ts changeInLength]]; }
+#else
+- (void)textStorage:(NSTextStorage*)ts didProcessEditing:(NSTextStorageEditActions)m range:(NSRange)r changeInLength:(NSInteger)d { if (m & NSTextStorageEditedCharacters) [self changed:ts range:r delta:d]; }
+#endif
+- (void)flush { std::vector<W2NEdit> l; l.swap(log); W2NEdits* keep = self; for (auto& e : l) if (keep->send) keep->send(e); }
+- (void)put:(const w2n::TextContent&)t {
+    if (!view) return; NSAttributedString* s = w2n::apple::attributed(t); NSTextStorage* ts = [W2N_TV(view) textStorage]; NSString *old = [ts string], *now = [s string], *nb = @"\u00a0"; NSUInteger n = [now length]; bool was = quiet; quiet = true;
+#if W2N_MAC
+    bool marked = [W2N_TV(view) hasMarkedText];
+#else
+    bool marked = [W2N_TV(view) markedTextRange] != nil;
+#endif
+    if (n == [old length] && [[old stringByReplacingOccurrencesOfString:nb withString:@" "] isEqualToString:[now stringByReplacingOccurrencesOfString:nb withString:@" "]]) {
+        if (!marked && n) { NSRange sel = [W2N_TV(view) selectedRange]; [ts beginEditing]; for (NSUInteger i = 0; i < n; i++) if ([now characterAtIndex:i] != [[ts string] characterAtIndex:i]) [ts replaceCharactersInRange:NSMakeRange(i, 1) withString:[now substringWithRange:NSMakeRange(i, 1)]]; for (NSUInteger i = 0; i < n;) { NSRange r; NSDictionary* a = [s attributesAtIndex:i effectiveRange:&r]; [ts setAttributes:a range:r]; i = NSMaxRange(r); } [ts endEditing]; NSRange c = [W2N_TV(view) selectedRange]; if (c.location != sel.location || c.length != sel.length) [W2N_TV(view) setSelectedRange:sel]; }
+    } else { NSRange sel = [W2N_TV(view) selectedRange]; [ts setAttributedString:s]; w2nSelect(view, (int)std::min(sel.location, n), (int)std::min(sel.location, n)); [[W2N_TV(view) undoManager] removeAllActions]; }  // los pasos de deshacer ya no corresponden al texto
+    if (!n && !t.runs.empty()) { w2n::TextContent one = t; one.runs[0].text = " "; [W2N_TV(view) setTypingAttributes:[w2n::apple::attributed(one) attributesAtIndex:0 effectiveRange:NULL]]; } quiet = was;
+}
+@end

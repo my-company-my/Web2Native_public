@@ -5,6 +5,8 @@
 #include "../../core/headless.h"
 #else
 #import "apple_surface.h"
+#import "apple_fx.h"
+#import "apple_sys.h"
 #import <QuartzCore/QuartzCore.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <UserNotifications/UserNotifications.h>
@@ -46,7 +48,7 @@ class MacBackend;
 @interface W2NView : W2NFlipView <NSTextFieldDelegate, NSTextViewDelegate, NSTableViewDataSource, NSTableViewDelegate> {
 @public
     MacBackend* be; ViewId vid; ViewKind kind; ViewStyle style; ControlState ctl; TableData table; TextContent text; w2n::Rect frameIn; float inset[4]; bool plain, quiet, mirrored; NSImage* image; ObjectFit fit;
-    NSView* inner; W2NFlipView* clip; W2NShadowView* shadowView; NSArray* kids; NSTextStorage* storage;  // NSTextView no retiene su NSTextStorage
+    NSView* inner; W2NFlipView* clip; W2NShadowView* shadowView; NSArray* kids; W2NEdits* edits; NSTextStorage* storage;  // NSTextView no retiene su NSTextStorage
 }
 @property(nonatomic, strong) NSView* inner;             // control, texto o scroll nativo
 @property(nonatomic, strong) W2NFlipView* clip;         // recorta a los hijos con overflow distinto de visible
@@ -86,21 +88,28 @@ public:
         return e;
     }
     void createView(ViewId i, ViewKind k) override {
-        W2NView* v = [[W2NView alloc] initWithFrame:NSZeroRect]; v->be = this; v->vid = i; v->kind = k; views[i] = v;
+        W2NView* v = [[W2NView alloc] initWithFrame:NSZeroRect]; v->be = this; v->vid = i; v->kind = k; views[i] = v; if (k == ViewKind::TextArea || k == ViewKind::TextField) [[NSNotificationCenter defaultCenter] addObserver:v selector:@selector(selected:) name:NSTextViewDidChangeSelectionNotification object:nil];
         if (k == ViewKind::Scroll) {
             NSScrollView* s = [[W2NScrollView alloc] initWithFrame:NSZeroRect]; [s setDrawsBackground:NO]; [s setBorderType:NSNoBorder]; [s setAutohidesScrollers:YES]; [s setDocumentView:[[W2NFlipView alloc] initWithFrame:NSZeroRect]]; v.inner = s; [v addSubview:s]; [[s contentView] setPostsBoundsChangedNotifications:YES]; [[NSNotificationCenter defaultCenter] addObserver:v selector:@selector(scrolled:) name:NSViewBoundsDidChangeNotification object:[s contentView]];
 #ifndef W2N_GNUSTEP
             s.scrollerStyle = NSScrollerStyleOverlay; s.automaticallyAdjustsContentInsets = NO;
 #endif
-        } else if (k == ViewKind::Text) {
-            NSTextStorage* ts = W2N_KEEP([[NSTextStorage alloc] init]); NSLayoutManager* lm = makeLayoutManager(); NSTextContainer* tc = [[NSTextContainer alloc] initWithContainerSize:NSMakeSize(10, 1e7)]; [tc setLineFragmentPadding:0]; [lm addTextContainer:tc]; [ts addLayoutManager:lm]; v->storage = ts; W2NTextView* t = [[W2NTextView alloc] initWithFrame:NSZeroRect textContainer:tc]; t->owner = v; [t setEditable:NO]; [t setDrawsBackground:NO]; [t setTextContainerInset:NSZeroSize]; [t setVerticallyResizable:NO]; [t setHorizontallyResizable:NO]; [tc setWidthTracksTextView:NO]; [tc setHeightTracksTextView:NO]; v.inner = t; [v addSubview:t];
-        } else if (k == ViewKind::Canvas) { v->plain = true; v.inner = [[W2NCanvas alloc] initWithFrame:NSZeroRect]; [v addSubview:v.inner]; }
+        } else if (k == ViewKind::Text || k == ViewKind::Editor) {
+            NSTextStorage* ts = W2N_KEEP([[NSTextStorage alloc] init]); NSLayoutManager* lm = newLayoutManager(); NSTextContainer* tc = [[NSTextContainer alloc] initWithContainerSize:NSMakeSize(10, 1e7)]; [tc setLineFragmentPadding:0]; [lm addTextContainer:tc]; [ts addLayoutManager:lm]; v->storage = ts; W2NTextView* t = [[W2NTextView alloc] initWithFrame:NSZeroRect textContainer:tc]; t->owner = v; [t setEditable:NO]; [t setDrawsBackground:NO]; [t setTextContainerInset:NSZeroSize]; [t setVerticallyResizable:NO]; [t setHorizontallyResizable:NO]; [tc setWidthTracksTextView:NO]; [tc setHeightTracksTextView:NO]; v.inner = t; [v addSubview:t]; [[NSNotificationCenter defaultCenter] addObserver:v selector:@selector(selected:) name:NSTextViewDidChangeSelectionNotification object:t];
+            if (k == ViewKind::Editor) { [t setEditable:YES]; [t setRichText:YES]; [t setImportsGraphics:NO]; [t setAllowsUndo:YES]; [t setDelegate:v]; W2NEdits* d = W2N_KEEP([[W2NEdits alloc] init]); d->view = t; MacBackend* me = this; ViewId id = i; d->send = [me, id](const W2NEdit& e) { if (me->engine && me->views.count(id)) me->engine->onEdit(id, e.start, e.removed, e.text); }; [ts setDelegate:d]; v->edits = d; }
+        } else if (k == ViewKind::Video) { v->plain = true; v.inner = [[W2NFlipView alloc] initWithFrame:NSZeroRect]; [v addSubview:v.inner]; } else if (k == ViewKind::Canvas) { v->plain = true; v.inner = [[W2NCanvas alloc] initWithFrame:NSZeroRect]; [v addSubview:v.inner]; }
     }
 #ifdef W2N_GNUSTEP
     std::shared_ptr<Surface2D> createSurface(int w, int h) override { return cairoSurface(w, h); } std::shared_ptr<Surface2D> decodeImage(const Blob& b) override { return cairoDecode(b); } std::unique_ptr<GlContext> createGl() override { return eglContext(); }
 #else
     std::shared_ptr<Surface2D> createSurface(int w, int h) override { return makeSurface(w, h); } std::shared_ptr<Surface2D> decodeImage(const Blob& b) override { return decodeSurface(b); } bool decodeAudio(const uint8_t* p, size_t n, AudioData& o) override { return apple::decodeAudio(p, n, o); }
     std::unique_ptr<GlContext> createGl() override { return makeGl([this](ViewId i) -> CALayer* { auto it = views.find(i); if (it == views.end() || it->second->kind != ViewKind::Canvas) return nil; return it->second.inner.layer; }); }
+#endif
+#ifndef W2N_GNUSTEP
+    SysTable sys; bool system(uint32_t id, const std::string& op, const std::string& json, std::string data, const SysReply& r) override {
+        if (!sys.host.media) { sys.host.media = [this](uint32_t v) -> ::id { auto it = views.find(v); return it != views.end() && it->second->kind == ViewKind::Video ? it->second.inner : nil; }; sys.host.parent = [this]() -> ::id { return window; }; } return sys.run(id, op, json, std::move(data), r);
+    }
+    std::shared_ptr<Surface2D> mediaFrame(uint32_t id) override { return sys.frame(id); }
 #endif
     void setSurface(ViewId i, std::shared_ptr<Surface2D> s) override { W2NCanvas* c = (W2NCanvas*)at(i).inner; c->surface = s;
 #ifndef W2N_GNUSTEP
@@ -130,10 +139,14 @@ public:
         if (s.clipPoly.size() >= 6) { v.wantsLayer = YES; CAShapeLayer* m = [CAShapeLayer layer]; CGMutablePathRef p = CGPathCreateMutable(); CGPathMoveToPoint(p, nullptr, s.clipPoly[0], s.clipPoly[1]); for (size_t k = 2; k + 1 < s.clipPoly.size(); k += 2) CGPathAddLineToPoint(p, nullptr, s.clipPoly[k], s.clipPoly[k + 1]); CGPathCloseSubpath(p); m.path = p; CGPathRelease(p); v.layer.mask = m; } else if (v.layer.mask) v.layer.mask = nil;
         if (!s.label.empty()) v.accessibilityLabel = str(s.label); if (s.role == "heading") { v.accessibilityElement = NO; } if (v.inner && v->kind != ViewKind::Scroll && !s.label.empty()) v.inner.accessibilityLabel = str(s.label);
 #endif
+#ifndef W2N_GNUSTEP
+        applyEffects(v, s);
+#endif
         [v place]; [v setNeedsDisplay:YES]; [v.shadowView setNeedsDisplay:YES];
     }
-    void setText(ViewId i, const TextContent& t) override { W2NView* v = at(i); v->text = t; W2NTextView* tv = (W2NTextView*)v.inner; [tv setSelectable:t.selectable]; [[tv textStorage] setAttributedString:attributed(t)];
+    void setText(ViewId i, const TextContent& t) override { W2NView* v = at(i); v->text = t; W2NTextView* tv = (W2NTextView*)v.inner; v->quiet = true; if (v->edits) { [tv setTextContainerInset:NSMakeSize(0, t.paras.empty() ? 0 : t.paras[0].before)]; [v->edits put:t]; } else { [tv setSelectable:t.selectable]; [[tv textStorage] setAttributedString:attributed(t)]; } v->quiet = false;
 #ifndef W2N_GNUSTEP
+        NSMutableDictionary* sel = [NSMutableDictionary dictionaryWithObject:t.selBack.transparent() ? NSColor.selectedTextBackgroundColor : color(t.selBack) forKey:NSBackgroundColorAttributeName]; if (!t.selText.transparent()) sel[NSForegroundColorAttributeName] = color(t.selText); tv.selectedTextAttributes = sel;
         tv.linkTextAttributes = @{}; tv.textContainer.maximumNumberOfLines = t.ellipsis && !t.wrap ? 1 : 0; tv.textContainer.lineBreakMode = t.ellipsis && !t.wrap ? NSLineBreakByTruncatingTail : NSLineBreakByWordWrapping;
 #endif
         [v place]; [tv setNeedsDisplay:YES]; }
@@ -147,6 +160,8 @@ public:
 #endif
         [[s contentView] scrollToPoint:p]; [s reflectScrolledClipView:[s contentView]]; }
     void focus(ViewId i, bool on) override { W2NView* v = at(i); NSView* t = v.inner ? v.inner : v; if (v->kind == ViewKind::TextArea) t = [(NSScrollView*)v.inner documentView]; v->quiet = true; if (on) [window makeFirstResponder:t]; else [window makeFirstResponder:nil]; v->quiet = false; }
+    static NSTextView* textOf(W2NView* v) { if (v->kind == ViewKind::TextArea) return (NSTextView*)[(NSScrollView*)v.inner documentView]; if (v->kind == ViewKind::TextField) return (NSTextView*)[(NSTextField*)v.inner currentEditor]; return v->kind == ViewKind::Text || v->kind == ViewKind::Editor ? (NSTextView*)v.inner : nil; }
+    void setSelection(ViewId i, int a, int b) override { W2NView* v = at(i); NSTextView* t = textOf(v); if (!t) return; v->quiet = true; w2nSelect(t, a, b); v->quiet = false; }
 
     TextMetrics measureText(const TextContent& t, float w) override { return measure(t, w); }
     int hitText(ViewId i, float x, float y) override { W2NView* v = at(i); NSTextView* t = (NSTextView*)v.inner; return runAt([t layoutManager], [t textContainer], [t textStorage], NSMakePoint(x, y)); }
@@ -216,7 +231,7 @@ public:
     }
     void notify(const std::string& t, const std::string& b) override {
 #ifndef W2N_GNUSTEP
-        if (!NSBundle.mainBundle.bundleIdentifier) { log("warn", "las notificaciones necesitan una app empaquetada (w2n package). Aviso: " + t + " — " + b); return; } NSString *ti = str(t), *bo = str(b); auto* c = UNUserNotificationCenter.currentNotificationCenter; [c requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound completionHandler:^(BOOL ok, NSError*) { if (!ok) return; UNMutableNotificationContent* n = [UNMutableNotificationContent new]; n.title = ti; n.body = bo; [c addNotificationRequest:[UNNotificationRequest requestWithIdentifier:NSUUID.UUID.UUIDString content:n trigger:nil] withCompletionHandler:nil]; }];
+        if (![NSBundle.mainBundle.bundlePath hasSuffix:@".app"]) { log("warn", "las notificaciones necesitan una app empaquetada (w2n package). Aviso: " + t + " — " + b); return; } NSString *ti = str(t), *bo = str(b); auto* c = UNUserNotificationCenter.currentNotificationCenter; [c requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound completionHandler:^(BOOL ok, NSError*) { if (!ok) return; UNMutableNotificationContent* n = [UNMutableNotificationContent new]; n.title = ti; n.body = bo; [c addNotificationRequest:[UNNotificationRequest requestWithIdentifier:NSUUID.UUID.UUIDString content:n trigger:nil] withCompletionHandler:nil]; }];
 #else
         log("info", "notificación: " + t + " — " + b);
 #endif
@@ -233,7 +248,7 @@ public:
     int held = 0;  // botones pulsados, con los valores de MouseEvent.buttons
     bool pointer(const char* type, NSEvent* e, int button = 0) {
         if (!engine) return false; int bit = button == 2 ? 2 : button == 1 ? 4 : 1; if (!strcmp(type, "down")) held |= bit; if (!strcmp(type, "up")) held &= ~bit; PointerInfo pi; pi.buttons = held; pi.mods = mods(e); pi.pressure = held ? .5f : 0; bool click = !strcmp(type, "down") || !strcmp(type, "up"); pi.clicks = click ? std::max(1, (int)[e clickCount]) : 1; NSPoint w = [e locationInWindow]; NSView* h = [root hitTest:[[root superview] convertPoint:w fromView:nil]]; W2NView* v = nil; for (NSView* k = h; k; k = [k superview]) if ([k isKindOfClass:[W2NView class]]) { v = (W2NView*)k; break; } NSPoint r = [root convertPoint:w fromView:nil], p = r; if (v) p = toLocal(v, w); W2NView* keep = v; (void)keep; bool res = engine->onPointer(type, v ? v->vid : 0, p.x, p.y, r.x, r.y, button, pi); if (engine) engine->flush();
-        if (!strcmp(type, "move") && v && v->be) { Cursor c = v->style.cursor; bool sel = false; if (v->kind == ViewKind::Text) { int i = hitText(v->vid, p.x, p.y); if (i >= 0 && i < (int)v->text.runs.size()) c = v->text.runs[i].cursor; sel = i >= 0 && v->text.selectable; } setCursor(c, sel || v->kind == ViewKind::TextField || v->kind == ViewKind::TextArea); } return res;
+        if (!strcmp(type, "move") && v && v->be) { Cursor c = v->style.cursor; bool sel = false; if (v->kind == ViewKind::Text) { int i = hitText(v->vid, p.x, p.y); if (i >= 0 && i < (int)v->text.runs.size()) c = v->text.runs[i].cursor; sel = i >= 0 && v->text.selectable; } setCursor(c, sel || v->kind == ViewKind::TextField || v->kind == ViewKind::TextArea || v->kind == ViewKind::Editor); } return res;
     }
     bool wheel(NSEvent* e) {
         if (!engine) return false; NSPoint w = [e locationInWindow]; NSView* h = [root hitTest:[[root superview] convertPoint:w fromView:nil]]; W2NView* v = nil; for (NSView* k = h; k; k = [k superview]) if ([k isKindOfClass:[W2NView class]]) { v = (W2NView*)k; break; } NSPoint r = [root convertPoint:w fromView:nil], p = v ? toLocal(v, w) : r; double dx = -[e deltaX] * 16, dy = -[e deltaY] * 16;
@@ -395,7 +410,7 @@ static void turn(NSView* v, CGFloat deg) {
     if (self.clip) { [self.clip setFrame:pad]; [self.clip setBoundsOrigin:NSMakePoint(b[3], b[0])]; } if (self.shadowView) { CGFloat m = 0; for (auto& s : style.shadow) m = std::max(m, (CGFloat)(s.blur + std::fabs(s.spread) + std::max(std::fabs(s.x), std::fabs(s.y)) + 6)); self.shadowView->margin = m; self.shadowView->style = style; [self.shadowView setFrame:NSMakeRect(-m, -m, w + 2 * m, h + 2 * m)]; }
     if (!self.inner) return;
     if (kind == ViewKind::Scroll) { [self.inner setFrame:pad]; [[(NSScrollView*)self.inner documentView] setBoundsOrigin:NSMakePoint(b[3], b[0])]; }
-    else if (kind == ViewKind::Text) { NSTextView* t = (NSTextView*)self.inner; bool free = !text.wrap && !text.ellipsis && (text.align == TextAlign::Start || text.align == TextAlign::Left); [[t textContainer] setContainerSize:NSMakeSize(free ? 1e6 : std::max(1., (double)w) + slack(text), 1e7)]; [t setFrame:NSMakeRect(0, 0, free ? std::max((double)w, (double)[[t layoutManager] usedRectForTextContainer:[t textContainer]].size.width + 2) : w + slack(text), h)]; }
+    else if (kind == ViewKind::Text || kind == ViewKind::Editor) { NSTextView* t = (NSTextView*)self.inner; bool free = !text.wrap && !text.ellipsis && (text.align == TextAlign::Start || text.align == TextAlign::Left); [[t textContainer] setContainerSize:NSMakeSize(free ? 1e6 : std::max(1., (double)w) + slack(text), 1e7)]; [t setFrame:NSMakeRect(0, 0, free ? std::max((double)w, (double)[[t layoutManager] usedRectForTextContainer:[t textContainer]].size.width + 2) : w + slack(text), h)]; }
     else { NSRect c = plain && kind != ViewKind::Button ? NSMakeRect(inset[3], inset[0], std::max(0., w - inset[1] - inset[3]), std::max(0., h - inset[0] - inset[2])) : NSMakeRect(0, 0, w, h);
 #ifndef W2N_GNUSTEP
         if (!plain) c = [self.inner frameForAlignmentRect:c]; else if (kind == ViewKind::TextField) c = fieldFrame((NSTextField*)self.inner, c);
@@ -449,8 +464,10 @@ static void turn(NSView* v, CGFloat deg) {
     NSTextField* f = (NSTextField*)self.inner; NSString* s = [f stringValue]; if ([s rangeOfCharacterFromSet:[NSCharacterSet newlineCharacterSet]].location != NSNotFound) [f setStringValue:[[s componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]] componentsJoinedByString:@""]];  // un <input> quita los saltos de línea del texto pegado
     if (be) { ctl.text = str([(NSTextField*)self.inner stringValue]); be->engine->onAction(vid, Action::Input, ctl.text, 0); } }
 - (void)controlTextDidEndEditing:(NSNotification*)n { if (be && !quiet) { be->engine->onAction(vid, Action::Change, "", 0); if (be) be->engine->onAction(vid, Action::Blur, "", 0); } }
-- (void)textDidChange:(NSNotification*)n { if (be) { ctl.text = str([(NSTextView*)[n object] string]); be->engine->onAction(vid, Action::Input, ctl.text, 0); } }
-- (void)textDidEndEditing:(NSNotification*)n { if (be && !quiet) { be->engine->onAction(vid, Action::Change, "", 0); if (be) be->engine->onAction(vid, Action::Blur, "", 0); } }
+// Selección hecha por la persona en un texto, un campo o un editor.
+- (void)selected:(NSNotification*)n { NSTextView* t = [n object]; if (!be || !be->engine || quiet || ![t isKindOfClass:[NSTextView class]] || (edits && !edits->log.empty())) return; if (kind == ViewKind::Text && !text.selectable) return; if (MacBackend::textOf(self) != t) return; NSRange r = [t selectedRange]; be->engine->onSelect(vid, (int)r.location, (int)NSMaxRange(r)); }
+- (void)textDidChange:(NSNotification*)n { if (edits) { [edits flush]; return; } if (be) { ctl.text = str([(NSTextView*)[n object] string]); be->engine->onAction(vid, Action::Input, ctl.text, 0); } }
+- (void)textDidEndEditing:(NSNotification*)n { if (edits) return; if (be && !quiet) { be->engine->onAction(vid, Action::Change, "", 0); if (be) be->engine->onAction(vid, Action::Blur, "", 0); } }
 - (void)focused { if (be && be->engine && !quiet) be->engine->onAction(vid, Action::Focus, "", 0); }
 // --- tabla
 - (NSInteger)numberOfRowsInTableView:(NSTableView*)t { return table.rows.size(); }
@@ -467,6 +484,9 @@ static void turn(NSView* v, CGFloat deg) {
     if (o->be) b->pointer("up", [NSApp currentEvent]);
 }
 - (void)mouseUp:(NSEvent*)e { W2NView* o = owner; if (o && o->be) o->be->pointer("up", e); }
+- (BOOL)becomeFirstResponder { BOOL r = [super becomeFirstResponder]; W2NView* o = owner; if (r && o && o->edits) [o focused]; return r; }
+- (BOOL)resignFirstResponder { BOOL r = [super resignFirstResponder]; W2NView* o = owner; if (r && o && o->edits && o->be && o->be->engine && !o->quiet) o->be->engine->onAction(o->vid, Action::Blur, "", 0); return r; }
+- (void)drawRect:(NSRect)r { [super drawRect:r]; W2NView* o = owner; if (!o || !o->edits || o->text.hint.empty() || [[self textStorage] length]) return; TextContent h = o->text; if (h.runs.empty()) return; h.runs.resize(1); h.runs[0].text = h.hint; h.runs[0].color = h.hintColor; [attributed(h) drawInRect:NSMakeRect(0, [self textContainerInset].height, [self bounds].size.width, [self bounds].size.height)]; }
 - (void)mouseMoved:(NSEvent*)e {}
 - (void)resetCursorRects {}
 - (void)cursorUpdate:(NSEvent*)e {}

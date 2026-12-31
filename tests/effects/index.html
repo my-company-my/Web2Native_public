@@ -1,0 +1,18 @@
+<!doctype html><meta charset="utf-8"><title>Efectos</title>
+<style>
+body{margin:0;font:16px/20px sans-serif;background:#fff;color:#111}
+.r{display:flex;gap:12px;padding:8px 12px} .b{width:64px;height:48px;background:linear-gradient(90deg,#e33,#38f);color:#fff;font-weight:700}
+#bg{position:relative;height:110px;background:repeating-linear-gradient(90deg,#f80 0 16px,#fff 16px 32px,#06c 32px 48px)}
+#bd{position:absolute;left:40px;top:20px;width:150px;height:70px;border-radius:14px;backdrop-filter:blur(6px);background:rgba(255,255,255,.35)}
+#bd2{position:absolute;left:220px;top:20px;width:100px;height:70px;backdrop-filter:grayscale(1) contrast(1.4)}
+.m{position:relative;width:64px;height:48px;background:#fc3} .m i{position:absolute;left:16px;top:12px;width:40px;height:30px;background:#36c;display:block}
+.sh{font-size:26px;line-height:32px;font-weight:700}
+#fl{width:330px;margin:0 12px;font-size:14px;line-height:18px} #fl div{float:left;width:70px;height:46px;margin:0 8px 4px 0;background:#8c8}
+p.i{text-indent:40px;margin:6px 12px;width:200px}
+</style>
+<div class="r"><div class="b" style="filter:blur(3px)">blur</div><div class="b" style="filter:grayscale(1)">gris</div><div class="b" style="filter:invert(1) hue-rotate(90deg)">inv</div><div class="b" style="filter:drop-shadow(4px 5px 3px rgba(0,0,0,.6));background:none;color:#c0c">sombra</div><div class="b" style="filter:brightness(.5) saturate(2)">bri</div></div>
+<div id="bg"><div id="bd">vidrio</div><div id="bd2"></div></div>
+<div class="r"><div class="m"><i style="mix-blend-mode:multiply"></i></div><div class="m"><i style="mix-blend-mode:screen"></i></div><div class="m"><i style="mix-blend-mode:difference"></i></div><div class="m"><i style="mix-blend-mode:overlay"></i></div><div class="m"><i style="mix-blend-mode:luminosity"></i></div></div>
+<div class="r sh"><span style="text-shadow:2px 3px 2px rgba(0,0,0,.5)">Sombra</span><span style="text-shadow:1px 1px 0 #f00,3px 3px 0 #06c,0 0 8px #0a0">Varias</span></div>
+<div id="fl"><div></div>Este texto rodea la caja verde que flota a la izquierda. Cuando la caja termina, las líneas vuelven a ocupar todo el ancho del bloque, igual que en un navegador.</div>
+<p class="i">Sangría en la primera línea de este párrafo corto.</p>

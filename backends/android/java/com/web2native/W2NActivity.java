@@ -27,5 +27,6 @@ public class W2NActivity extends AppCompatActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) { @Override public void handleOnBackPressed() { if (!host.back()) finish(); } });
     }
     @Override protected void onActivityResult(int c, int r, Intent d) { if (!host.onFileResult(c, r, d)) super.onActivityResult(c, r, d); }
+    @Override public void onRequestPermissionsResult(int c, String[] p, int[] g) { super.onRequestPermissionsResult(c, p, g); host.onPermissions(c); }
     @Override protected void onDestroy() { host.close(); super.onDestroy(); }
 }

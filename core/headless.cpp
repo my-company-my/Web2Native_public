@@ -14,11 +14,11 @@ bool sniffImage(const uint8_t* d, size_t n, float& w, float& h) {
 bool HeadlessBackend::imageSize(const std::string&, const Blob& d, float& w, float& h) { return sniffImage(d.data, d.size, w, h); }
 TextMetrics HeadlessBackend::measureText(const TextContent& t, float maxW) {
     struct G { float w, asc, desc; int att; char c; }; std::vector<G> gs;
-    for (auto& r : t.runs) { if (r.attachment >= 0) { auto& a = t.attachments[r.attachment]; gs.push_back({a.w, a.baseline, a.h - a.baseline, r.attachment, 'x'}); continue; } for (unsigned char c : r.text) if ((c & 0xC0) != 0x80) { float lh = t.lineHeight > 0 ? t.lineHeight : r.size, half = (lh - r.size) / 2; if (approx && t.lineHeight <= 0) half = r.size * .1f; gs.push_back({c == '\n' ? 0 : r.size * (approx ? c == ' ' || strchr("iljtfr.,:;'!|", c) ? .3f : c >= 'A' && c <= 'Z' ? .68f : .55f : 1) + r.letterSpacing, r.size * .8f + half + r.rise, r.size * .2f + half - r.rise, -1, (char)c}); } }
-    TextMetrics m; m.attachments.resize(t.attachments.size()); float y = 0; size_t i = 0; bool wrap = maxW >= 0 && t.wrap; auto brk = [&](size_t k) { return gs[k].c == ' ' || gs[k].c == '\n' || gs[k].att >= 0; }; bool first = true;
+    for (auto& r : t.runs) { if (r.attachment >= 0) { auto& a = t.attachments[r.attachment]; gs.push_back({a.w, a.baseline, a.h - a.baseline, r.attachment, 'x'}); continue; } for (unsigned char c : r.text) if ((c & 0xC0) != 0x80) { float lh = t.lineHeight > 0 ? t.lineHeight : r.size, half = std::floor((lh - r.size) / 2); if (approx && t.lineHeight <= 0) half = r.size * .1f; gs.push_back({c == '\n' ? 0 : r.size * (approx ? c == ' ' || strchr("iljtfr.,:;'!|", c) ? .3f : c >= 'A' && c <= 'Z' ? .68f : .55f : 1) + r.letterSpacing, r.size * .8f + half + r.rise, r.size * .2f + (t.lineHeight > 0 ? lh - r.size - half : half) - r.rise, -1, (char)c}); } }
+    TextMetrics m; m.attachments.resize(t.attachments.size()); float y = 0; size_t i = 0; bool wrap = maxW >= 0 && t.wrap; auto brk = [&](size_t k) { return gs[k].c == ' ' || gs[k].c == '\n' || gs[k].att >= 0; }; bool first = true, para = true; size_t np = 0;
     float strutH = t.runs.empty() ? 0 : t.runs[0].size, lh0 = t.lineHeight > 0 ? t.lineHeight : strutH * (approx ? 1.2f : 1);
     while (i < gs.size() || (!gs.empty() && i == gs.size() && gs[i - 1].c == '\n' && gs[i - 1].att < 0 && y > 0 && !first && false)) {
-        size_t s = i, last = i; float w = 0, lastW = 0; bool nl = false;
+        const TextPara* P = np < t.paras.size() ? &t.paras[np] : nullptr; if (P && para) y += P->before; if (P) lh0 = P->line > 0 ? P->line : strutH * (approx ? 1.2f : 1); size_t s = i, last = i; float ind = P ? para ? P->first : P->left : first ? t.indent : 0, w = ind, lastW = ind; bool nl = false;
         while (i < gs.size()) {  // palabra a palabra
             if (gs[i].c == '\n' && gs[i].att < 0) { nl = true; last = i; lastW = w; i++; break; } size_t j = i; float ww = 0; if (gs[i].att >= 0) { ww = gs[i].w; j++; } else if (gs[i].c == ' ') { w += gs[i].w; i++; continue; } else while (j < gs.size() && !brk(j)) ww += gs[j++].w;
             if (wrap && w + ww > maxW + .01f && last > s) { i = last; while (i < gs.size() && gs[i].c == ' ' && gs[i].att < 0) i++; goto line; } if (wrap && t.breakAnywhere && w + ww > maxW + .01f) { size_t k = i; float q = w; while (k < j && (q + gs[k].w <= maxW + .01f || k == s)) q += gs[k++].w; i = last = k; lastW = q; goto line; }
@@ -26,9 +26,9 @@ TextMetrics HeadlessBackend::measureText(const TextContent& t, float maxW) {
         }
         if (!nl && last < i && !t.wrap) { last = i; lastW = w; }
     line:
-        float asc = lh0 / 2 + strutH * .3f, desc = lh0 - asc; for (size_t k = s; k < last; k++) { asc = std::max(asc, gs[k].asc); desc = std::max(desc, gs[k].desc); } float x = 0, avail = maxW >= 0 ? maxW : lastW; if (t.align == TextAlign::Center) x = std::max(0.f, (avail - lastW) / 2); else if (t.align == TextAlign::Right || t.align == TextAlign::End) x = std::max(0.f, avail - lastW);
-        for (size_t k = s; k < last; k++) { if (gs[k].att >= 0) { auto& a = t.attachments[gs[k].att]; m.attachments[gs[k].att] = {x, y + asc - a.baseline, a.w, a.h}; } x += gs[k].w; }
-        if (first) m.firstBaseline = y + asc; first = false; m.lastBaseline = y + asc; y += asc + desc; m.w = std::max(m.w, lastW);
+        float asc = std::floor((lh0 - strutH) / 2) + strutH * .8f, desc = lh0 - asc; for (size_t k = s; k < last; k++) { asc = std::max(asc, gs[k].asc); desc = std::max(desc, gs[k].desc); } float x = 0, avail = maxW >= 0 ? maxW : lastW; if (t.align == TextAlign::Center) x = std::max(0.f, (avail - lastW) / 2); else if (t.align == TextAlign::Right || t.align == TextAlign::End) x = std::max(0.f, avail - lastW);
+        if (ind > 0 || ind < 0) x += t.align == TextAlign::End || t.align == TextAlign::Right ? 0 : ind; for (size_t k = s; k < last; k++) { if (gs[k].att >= 0) { auto& a = t.attachments[gs[k].att]; m.attachments[gs[k].att] = {x, y + asc - a.baseline, a.w, a.h}; } x += gs[k].w; }
+        para = nl; if (nl) np++; if (first) m.firstBaseline = y + asc; first = false; m.lastBaseline = y + asc; y += asc + desc; m.w = std::max(m.w, lastW);
     }
     m.h = y; return m;
 }

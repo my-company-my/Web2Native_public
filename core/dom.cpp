@@ -1,4 +1,5 @@
 // Web2Native — DOM: árbol, análisis HTML5 (lexbor) y serialización.
+#include <map>
 #include "dom.h"
 #include <algorithm>
 #include <cstring>
@@ -29,15 +30,19 @@ void Node::removeAttr(std::string_view n) { attrs.erase(std::remove_if(attrs.beg
 
 Document::Document() = default;
 Node* Document::make() { auto n = std::make_unique<Node>(); n->id = next_++; Node* r = n.get(); nodes_[r->id] = std::move(n); return r; }
-Node* Document::element(std::string_view tag) { Node* n = make(); n->tag = lower(tag); return n; }
+Node* Document::element(std::string_view tag) { Node* n = make(); n->tag = lower(tag); frames |= n->tag == "iframe"; n->undefined = n->tag.find('-') != std::string::npos && n->tag[0] != '#'; return n; }
 Node* Document::text(std::string_view s) { Node* n = make(); n->isText = true; n->data = s; return n; }
+Node* Document::attachShadow(Node* n) { if (!n->shadow) { Node* r = element("#shadow-root"); r->host = n; n->shadow = r; hosts.push_back(n); } return n->shadow; }
+void Document::assignSlots() {
+    for (auto* h : hosts) { std::map<std::string, Node*> s; light(h->shadow, [&](Node* n) { if (n->tag != "slot") return; for (auto* a : n->assigned) a->slot = nullptr; n->assigned.clear(); s.emplace(n->attrOr("name"), n); }); for (auto* c : h->children) { auto i = s.find(c->isText ? "" : c->attrOr("slot")); c->slot = i == s.end() ? nullptr : i->second; if (c->slot) c->slot->assigned.push_back(c); } }
+}
 void Document::detach(Node* n) { if (!n->parent) return; auto& c = n->parent->children; c.erase(std::remove(c.begin(), c.end(), n), c.end()); n->parent = nullptr; }
 void Document::insert(Node* p, Node* c, Node* before) {
-    if (c == before || c->contains(p)) return;  // no se permiten ciclos
+    if (c == before || c->holds(p)) return;  // no se permiten ciclos
     detach(c); auto it = before ? std::find(p->children.begin(), p->children.end(), before) : p->children.end();
     p->children.insert(it, c); c->parent = p;
 }
-void Document::destroy(Node* n) { detach(n); std::vector<uint32_t> ids; each(n, [&](Node* k) { ids.push_back(k->id); }); for (auto i : ids) nodes_.erase(i); }
+void Document::destroy(Node* n) { detach(n); std::vector<uint32_t> ids; each(n, [&](Node* k) { ids.push_back(k->id); if (k->slot) { auto& a = k->slot->assigned; a.erase(std::remove(a.begin(), a.end(), k), a.end()); } for (auto* a : k->assigned) a->slot = nullptr; if (k->shadow) hosts.erase(std::remove(hosts.begin(), hosts.end(), k), hosts.end()); }); for (auto i : ids) nodes_.erase(i); }
 Node* Document::find(std::string_view tag) const {
     std::function<Node*(Node*)> f = [&](Node* n) -> Node* { if (n->tag == tag) return n; for (auto* c : n->children) if (auto* r = f(c)) return r; return nullptr; };
     return root ? f(root) : nullptr;
@@ -54,7 +59,7 @@ struct Builder {
         return cb;
     }
 };
-void Document::parse(std::string_view html) {
+void Document::parse(std::string_view html) { hosts.clear(); frames = false;
     if (root) destroy(root);
     root = nullptr; Builder b{this, nullptr, {}, false}; auto cb = Builder::callbacks();
     w2n_html_parse(html.data(), html.size(), nullptr, &cb, &b);

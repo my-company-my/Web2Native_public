@@ -350,6 +350,7 @@ typedef struct JSClass {
 } JSClass;
 
 struct JSRuntime {
+    struct JSSrc *read_src; /* Web2Native: texto para JS_ReadObject */
     JSMallocFunctions mf;
     JSMallocState malloc_state;
     JSArenaState arena_state;
@@ -889,6 +890,10 @@ typedef enum JSFunctionKindEnum {
     JS_FUNC_ASYNC_GENERATOR = (JS_FUNC_GENERATOR | JS_FUNC_ASYNC),
 } JSFunctionKindEnum;
 
+/* Web2Native: el texto de un script se guarda una sola vez y todas sus funciones lo comparten. */
+typedef struct JSSrc { int refs; int len; char text[]; } JSSrc;
+static JSSrc *js_src_ref(JSSrc *p) { if (p) p->refs++; return p; }
+
 #ifdef W2N_AOT
 /* cache of a property lookup. The shapes hold a reference, so they are
    never modified in place while they are cached */
@@ -964,7 +969,8 @@ typedef struct JSFunctionBytecode {
     int source_len;
     int pc2line_len;
     uint8_t *pc2line_buf;
-    char *source;
+    char *source; /* Web2Native: apunta dentro de src, no termina en cero */
+    JSSrc *src;
 #ifdef W2N_AOT
     JSAotFunc *aot_fn; /* machine code, NULL if the function is interpreted */
     JSAotIC *aot_ic; /* inline caches, allocated at the first call */
@@ -7997,7 +8003,6 @@ static void compute_bytecode_size(JSFunctionBytecode *b, JSMemoryUsage_helper *h
         hp->js_func_code_size += b->byte_code_len;
     }
     memory_used_count++;
-    js_func_size += b->source_len + 1;
     if (b->pc2line_len) {
         memory_used_count++;
         hp->js_func_pc2line_count += 1;
@@ -23014,6 +23019,7 @@ typedef struct JSFunctionDef {
 
     char *source;  /* raw source, utf-8 encoded */
     int source_len;
+    JSSrc *src;
 
     JSModuleDef *module; /* != NULL when parsing a module */
 } JSFunctionDef;
@@ -23057,6 +23063,7 @@ typedef struct JSParseState {
     const uint8_t *buf_start;
     const uint8_t *buf_ptr;
     const uint8_t *buf_end;
+    JSSrc *src; /* Web2Native: copia compartida de buf_start */
     const uint8_t *line_start; /* first character of the current line */
     const uint8_t *eol;  // most recently seen end-of-line character
     const uint8_t *mark; // first token character, invariant: eol < mark
@@ -23066,6 +23073,46 @@ typedef struct JSParseState {
     bool is_module; /* parsing a module */
     bool allow_html_comments;
 } JSParseState;
+
+/* Web2Native: texto compartido entre las funciones de un script. */
+static void js_src_unref(JSRuntime *rt, JSSrc *p) { if (p && --p->refs == 0) js_free_rt(rt, p); }
+static JSSrc *js_src_new(JSContext *ctx, const char *text, size_t len)
+{
+    JSSrc *p;
+    if (len > INT32_MAX - 64)
+        return NULL;
+    p = js_malloc(ctx, sizeof(*p) + len + 1);
+    if (!p)
+        return NULL;
+    p->refs = 1;
+    p->len = len;
+    memcpy(p->text, text, len);
+    p->text[len] = '\0';
+    return p;
+}
+static int js_src_take(JSParseState *s, JSFunctionDef *fd, const uint8_t *a, const uint8_t *b)
+{
+    js_src_unref(s->ctx->rt, fd->src);
+    fd->src = NULL;
+    fd->source = NULL;
+    fd->source_len = b - a;
+    if (a >= s->buf_start && b <= s->buf_end) {
+        if (!s->src && !(s->src = js_src_new(s->ctx, (const char *)s->buf_start, s->buf_end - s->buf_start)))
+            return -1;
+        fd->src = js_src_ref(s->src);
+        fd->source = fd->src->text + (a - s->buf_start);
+    } else { /* constructor predeterminado: su texto no está en el script */
+        if (!(fd->src = js_src_new(s->ctx, (const char *)a, b - a)))
+            return -1;
+        fd->source = fd->src->text;
+    }
+    return 0;
+}
+void JS_SetReadSource(JSContext *ctx, const char *text, size_t len)
+{
+    js_src_unref(ctx->rt, ctx->rt->read_src);
+    ctx->rt->read_src = text ? js_src_new(ctx, text, len) : NULL;
+}
 
 typedef struct JSOpCode {
 #ifdef ENABLE_DUMPS // JS_DUMP_BYTECODE_*
@@ -26603,10 +26650,7 @@ static __exception int js_parse_class(JSParseState *s, bool is_class_expr,
     put_u32(fd->byte_code.buf + ctor_cpool_offset, ctor_fd->parent_cpool_idx);
 
     /* store the class source code in the constructor. */
-    js_free(ctx, ctor_fd->source);
-    ctor_fd->source_len = s->buf_ptr - class_start_ptr;
-    ctor_fd->source = js_strndup(ctx, (const char *)class_start_ptr, ctor_fd->source_len);
-    if (!ctor_fd->source)
+    if (js_src_take(s, ctor_fd, class_start_ptr, s->buf_ptr))
         goto fail;
 
     /* consume the '}' */
@@ -33835,7 +33879,7 @@ static void js_free_function_def(JSContext *ctx, JSFunctionDef *fd)
     JS_FreeAtom(ctx, fd->filename);
     dbuf_free(&fd->pc2line);
 
-    js_free(ctx, fd->source);
+    js_src_unref(ctx->rt, fd->src);
 
     if (fd->parent) {
         /* remove in parent list */
@@ -37895,6 +37939,7 @@ static JSValue js_create_function(JSContext *ctx, JSFunctionDef *fd)
     b->pc2line_len = fd->pc2line.size;
     b->source = fd->source;
     b->source_len = fd->source_len;
+    b->src = fd->src;
 
     if (fd->scopes != fd->def_scope_array)
         js_free(ctx, fd->scopes);
@@ -37967,7 +38012,7 @@ static void free_function_bytecode(JSRuntime *rt, JSFunctionBytecode *b)
     JS_FreeAtomRT(rt, b->func_name);
     JS_FreeAtomRT(rt, b->filename);
     js_free_rt(rt, b->pc2line_buf);
-    js_free_rt(rt, b->source);
+    js_src_unref(rt, b->src);
 #ifdef W2N_AOT
     if (b->aot_ic) {
         for(i = 0; i < b->aot_ic_count; i++) {
@@ -38578,9 +38623,7 @@ static __exception int js_parse_function_decl2(JSParseState *s,
             /* save the function source code */
             /* the end of the function source code is after the last
                 token of the function source stored into s->last_ptr */
-            fd->source_len = s->last_ptr - ptr;
-            fd->source = js_strndup(ctx, (const char *)ptr, fd->source_len);
-            if (!fd->source)
+            if (js_src_take(s, fd, ptr, s->last_ptr))
                 goto fail;
 
             goto done;
@@ -38616,9 +38659,7 @@ static __exception int js_parse_function_decl2(JSParseState *s,
         }
 
         /* save the function source code */
-        fd->source_len = s->buf_ptr - ptr;
-        fd->source = js_strndup(ctx, (const char *)ptr, fd->source_len);
-        if (!fd->source)
+        if (js_src_take(s, fd, ptr, s->buf_ptr))
             goto fail;
 
         if (next_token(s)) {
@@ -39028,11 +39069,15 @@ static JSValue __JS_EvalInternal(JSContext *ctx, JSValueConst this_obj,
     fail:
         free_token(s, &s->token);
         js_free_function_def(ctx, fd);
+        js_src_unref(ctx->rt, s->src);
+        s->src = NULL;
         goto fail1;
     }
 
     if (m != NULL)
         m->has_tla = fd->has_await;
+    js_src_unref(ctx->rt, s->src);
+    s->src = NULL;
 
     /* create the function object and all the enclosed functions */
     fun_obj = js_create_function(ctx, fd);
@@ -39733,9 +39778,10 @@ static int JS_WriteFunctionTag(BCWriterState *s, JSValueConst obj)
         bc_put_leb128(s, b->col_num);
         bc_put_leb128(s, b->pc2line_len);
         dbuf_put(&s->dbuf, b->pc2line_buf, b->pc2line_len);
-        if (s->allow_source && b->source) {
+        if (s->allow_source && b->source && b->src->refs > 0) {
+            /* Web2Native: solo la posición; el texto lo entrega JS_SetReadSource al leer */
             bc_put_leb128(s, b->source_len);
-            dbuf_put(&s->dbuf, b->source, b->source_len);
+            bc_put_leb128(s, b->source - b->src->text);
         } else {
             bc_put_leb128(s, 0);
         }
@@ -40809,15 +40855,15 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
     if (bc_get_leb128_int(s, &b->source_len))
         goto fail;
     if (b->source_len) {
-        bc_read_trace(s, "source: %d bytes\n", b->source_len);
-        if (s->ptr_last)
-            s->ptr_last += b->source_len;  // omit source code hex dump
-        /* b->source is a UTF-8 encoded null terminated C string */
-        b->source = js_mallocz(ctx, b->source_len + 1);
-        if (!b->source)
+        int off; JSSrc *p = ctx->rt->read_src;
+        if (bc_get_leb128_int(s, &off))
             goto fail;
-        if (bc_get_buf(s, b->source, b->source_len))
-            goto fail;
+        if (p && off >= 0 && b->source_len > 0 && off <= p->len && b->source_len <= p->len - off) {
+            b->src = js_src_ref(p);
+            b->source = p->text + off;
+        } else {
+            b->source_len = 0;
+        }
     }
     bc_read_trace(s, "}\n");
 

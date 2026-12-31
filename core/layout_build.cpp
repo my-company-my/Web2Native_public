@@ -5,7 +5,7 @@
 
 namespace w2n {
 static bool isInlineLevel(Display d) { return d == Display::Inline || d == Display::InlineBlock || d == Display::InlineFlex || d == Display::InlineGrid || d == Display::InlineTable; }
-static bool isReplacedTag(const std::string& t) { return t == "img" || t == "canvas" || t == "video" || t == "svg" || t == "iframe" || t == "object"; }
+static bool isReplacedTag(const std::string& t) { return t == "img" || t == "canvas" || t == "video" || t == "audio" || t == "svg" || t == "iframe" || t == "object"; }
 static bool isControlTag(const std::string& t) { return t == "button" || t == "input" || t == "select" || t == "textarea" || t == "progress" || t == "meter"; }
 
 struct Layout::InlineCtx {
@@ -37,9 +37,9 @@ static void applyTransform(std::string& s, TextTransform t) {
 }
 static TextRun runFor(const Style& s, uint32_t node, uint8_t deco, Color bg) {
     TextRun r; r.family = s.fontFamily; r.size = s.fontSize; r.weight = s.fontWeight; r.italic = s.italic; r.color = s.color; r.background = bg; r.deco = deco | s.textDecoration;
-    r.letterSpacing = s.letterSpacing; r.node = node; r.cursor = s.cursor; if (s.verticalAlign == VAlign::Super) r.rise = s.fontSize * .45f; else if (s.verticalAlign == VAlign::Sub) r.rise = -s.fontSize * .2f; return r;
+    r.letterSpacing = s.letterSpacing; r.node = node; r.cursor = s.cursor; if (s.verticalAlign == VAlign::Super) r.rise = s.fontSize * .45f; else if (s.verticalAlign == VAlign::Sub) r.rise = -s.fontSize * .2f; r.shadow = s.textShadow; for (auto& h : r.shadow) if (h.color.kind == Color::Current) h.color = s.color; return r;
 }
-static bool sameLook(const TextRun& a, const TextRun& b) { return a.attachment < 0 && b.attachment < 0 && a.node == b.node && a.family == b.family && a.size == b.size && a.weight == b.weight && a.italic == b.italic && a.color == b.color && a.background == b.background && a.deco == b.deco && a.letterSpacing == b.letterSpacing && a.rise == b.rise; }
+static bool sameLook(const TextRun& a, const TextRun& b) { return a.attachment < 0 && b.attachment < 0 && a.node == b.node && a.family == b.family && a.size == b.size && a.weight == b.weight && a.italic == b.italic && a.color == b.color && a.background == b.background && a.deco == b.deco && a.letterSpacing == b.letterSpacing && a.rise == b.rise && a.shadow == b.shadow; }
 
 void Layout::flush(Box& box, InlineCtx& ic) {
     if (!ic.box) return; auto t = std::move(ic.box); ic.lastSpace = true; auto& r = t->text.runs;
@@ -54,11 +54,16 @@ void Layout::flush(Box& box, InlineCtx& ic) {
 }
 static Box& inlineBox(Box& box, std::unique_ptr<Box>& slot, int& count) {
     if (!slot) {
-        slot = std::make_unique<Box>(); slot->kind = BoxKind::Text; slot->node = box.node; slot->part = (uint8_t)std::min(255, count++); auto s = std::make_shared<Style>(); s->inheritFrom(*box.style); s->display = Display::Block; slot->style = s; slot->viewKind = ViewKind::Text;
+        slot = std::make_unique<Box>(); slot->kind = BoxKind::Text; slot->node = box.node; slot->part = (uint8_t)std::min(255, count++); static thread_local std::pair<std::shared_ptr<const Style>, std::shared_ptr<const Style>> last[16]; static thread_local int next = 0; std::shared_ptr<const Style> s; for (auto& l : last) if (l.first == box.style) s = l.second;  /* los textos de elementos con el mismo estilo comparten el suyo */ if (!s) { auto t = std::make_shared<Style>(); t->inheritFrom(*box.style); t->display = Display::Block; s = t; last[next++ % 16] = {box.style, s}; } slot->style = s; slot->viewKind = ViewKind::Text;
         auto& t = slot->text; t.align = s->textAlign; t.lineHeight = s->lineHeightPx(); t.wrap = s->whiteSpace != WhiteSpace::NoWrap && s->whiteSpace != WhiteSpace::Pre; t.breakAnywhere = s->overflowWrap != OverflowWrap::Normal || s->wordBreak;
-        t.ellipsis = box.style->textEllipsis && box.style->overflowX != Overflow::Visible; t.selectable = s->userSelect;
+        t.ellipsis = box.style->textEllipsis && box.style->overflowX != Overflow::Visible; t.selectable = s->userSelect; if (box.kids.empty() && box.part == 0) slot->indent = s->textIndent; for (const Node* p = box.node; p; p = p->flat()) if (p->selection) { t.selBack = p->selection->background; t.selText = p->selection->color; break; }
     }
     return *slot;
+}
+TextRun Layout::run(const Style& s, uint32_t node, uint8_t deco, Color bg) { return runFor(s, node, deco, bg); } bool Layout::look(const TextRun& a, const TextRun& b) { return sameLook(a, b); }
+static void trackText(Box& tb, bool space, const Node* n, const Style& st) {  // repite las reglas de espacios de addText
+    int flat = 0; for (auto& r : tb.text.runs) flat += len16(r.text); WhiteSpace ws = st.whiteSpace; bool pre = ws == WhiteSpace::Pre || ws == WhiteSpace::PreWrap; int src = 0, start = -1, from = 0; auto cut = [&](int end) { if (start >= 0 && end > start) tb.map.push_back({n->id, start, from, end - start}); start = -1; };
+    for (size_t i = 0; i < n->data.size();) { unsigned char c = n->data[i]; size_t k = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1; int u = k == 4 ? 2 : 1, w = u; bool sp = c == ' ' || c == '\n' || c == '\t' || c == '\r' || c == '\f', nl = c == '\n' && ws == WhiteSpace::PreLine, keep = pre ? c != '\r' : !sp || nl || !space; if (pre && c == '\t') w = 4; if (keep) { if (start < 0) { start = src; from = flat; } flat += w; space = sp && !pre; if (w != u) { cut(src + u); } } else cut(src); src += u; i += k; } cut(src);
 }
 static void addText(Box& tb, bool& lastSpace, std::string s, const Style& st, uint32_t node, uint8_t deco, Color bg) {
     WhiteSpace ws = st.whiteSpace; std::string o; o.reserve(s.size()); applyTransform(s, st.textTransform);
@@ -73,6 +78,8 @@ static void addText(Box& tb, bool& lastSpace, std::string s, const Style& st, ui
 static std::string contentText(const Style& s, const Node* n) {  // attr(x) va entre \x01
     std::string r; size_t i = 0; while (i < s.content.size()) { if (s.content[i] == 1) { size_t j = s.content.find('\x01', i + 1); r += n->attrOr(s.content.substr(i + 1, j - i - 1)); i = j + 1; } else r += s.content[i++]; } return r;
 }
+std::string Layout::hintOf(const Style& s, const Node* n) { return contentText(s, n); }
+std::unique_ptr<Box> Layout::single(Node* n) { if (!n->style) return nullptr; auto b = makeBox(n, n->style, 0); buildChildren(*b, n); return b; }
 void Layout::pseudo(Box& box, Node* n, InlineCtx& ic, bool before, uint8_t deco) {
     auto& s = before ? n->before : n->after; if (!s || !s->hasContent || s->display == Display::None) return;
     std::string txt = contentText(*s, n);
@@ -84,11 +91,18 @@ void Layout::pseudo(Box& box, Node* n, InlineCtx& ic, bool before, uint8_t deco)
         Box& tb = inlineBox(box, ic.box, ic.count); TextRun r = runFor(*s, n->id, 0, Color()); r.text = "\xEF\xBF\xBC"; r.attachment = (int)tb.attach.size(); tb.text.runs.push_back(r); tb.text.attachments.push_back({}); tb.attach.push_back(b.get()); b->parent = &tb; tb.kids.push_back(std::move(b)); ic.lastSpace = false;
     } else { flush(box, ic); b->parent = &box; box.kids.push_back(std::move(b)); }
 }
+// Caja de la actualización anterior si ni el elemento ni sus descendientes cambiaron. Conserva las medidas ya calculadas.
+std::unique_ptr<Box> Layout::take(Node* n) {
+    if (!reuse || n->ldirty || n->ldesc) return nullptr; auto it = reuse->find(n); if (it == reuse->end()) return nullptr; Box* b = it->second; if (b->style != n->style || b->part || (b->style->display == Display::ListItem && b->style->listStyle == ListStyle::Decimal)) return nullptr;
+    if (b->kind == BoxKind::TableRow || b->kind == BoxKind::TableGroup) for (auto& k : b->kids) { if (!k || !k->node) return nullptr; if (k->kind == BoxKind::TableRow) for (auto& c : k->kids) if (!c || !c->node) return nullptr; }  // las celdas anónimas dependen de la tabla que las contiene
+    Box* o = b->owner(); if (!o) return nullptr; auto& v = o->kids; size_t i = b->at; if (i >= v.size() || v[i].get() != b) for (i = 0; i < v.size() && v[i].get() != b;) i++; if (i == v.size()) return nullptr; auto r = std::move(v[i]); r->parent = r->placeholderParent = r->cb = nullptr; r->anchor = 0; return r;
+}
 void Layout::collect(Box& box, Node* n, InlineCtx& ic, const Style& st, uint8_t deco, Color bg) {
     bool item = box.kind == BoxKind::Flex || box.kind == BoxKind::Grid;
-    for (auto* c : n->children) {
+    for (auto* c : n->shown()) {
         if (c->isText) {
             if (!item && !ic.box && ic.lastSpace && st.whiteSpace != WhiteSpace::Pre && st.whiteSpace != WhiteSpace::PreWrap && std::all_of(c->data.begin(), c->data.end(), [](char k) { return strchr(" \n\t\r\f", k) != nullptr; })) continue;
+            if (track) trackText(inlineBox(box, ic.box, ic.count), ic.lastSpace, c, st);
             addText(inlineBox(box, ic.box, ic.count), ic.lastSpace, c->data, st, n->id, deco, bg); continue;  // en flex y grid, los textos seguidos forman un solo elemento
         }
         if (!c->style) continue; const auto& s = c->style;
@@ -103,8 +117,10 @@ void Layout::collect(Box& box, Node* n, InlineCtx& ic, const Style& st, uint8_t 
             auto gap = [&](float w) { if (w <= 0) return; Box& tb = inlineBox(box, ic.box, ic.count); TextRun r = runFor(*s, c->id, 0, b2); r.text = "\xEF\xBF\xBC"; r.attachment = (int)tb.attach.size(); tb.text.runs.push_back(r); tb.text.attachments.push_back({w, 0, 0}); tb.attach.push_back(nullptr); };
             gap(pad + ml); pseudo(box, c, ic, true, d); collect(box, c, ic, *s, d, b2); pseudo(box, c, ic, false, d); gap(padR + mr); continue;
         }
-        auto b = makeBox(c, s, 0); buildChildren(*b, c);
+        if (c->backdrop) { auto d = makeBox(c, c->backdrop, 251); d->placeholderParent = &box; d->parent = &box; if (ic.box) ic.pending.push_back(std::move(d)); else box.kids.push_back(std::move(d)); }
+        auto b = take(c); if (!b) { b = makeBox(c, s, 0); buildChildren(*b, c); }
         if (out) { if (item) flush(box, ic); b->placeholderParent = &box; b->parent = &box; if (ic.box) ic.pending.push_back(std::move(b)); else box.kids.push_back(std::move(b)); continue; }
+        if (!item && s->floating != Float::None && box.kind != BoxKind::Table && box.kind != BoxKind::TableRow) { if (ic.box) for (auto& r : ic.box->text.runs) b->anchor += (int)r.text.size(); b->parent = &box; box.kids.push_back(std::move(b)); continue; }  // el texto que sigue lo rodea
         if (!item && isInlineLevel(s->display)) {
             Box& tb = inlineBox(box, ic.box, ic.count); TextRun r = runFor(*s, c->id, 0, Color()); r.text = "\xEF\xBF\xBC"; r.attachment = (int)tb.attach.size(); tb.text.runs.push_back(r);
             tb.text.attachments.push_back({}); tb.attach.push_back(b.get()); b->parent = &tb; tb.kids.push_back(std::move(b)); ic.lastSpace = false; continue;
@@ -113,14 +129,15 @@ void Layout::collect(Box& box, Node* n, InlineCtx& ic, const Style& st, uint8_t 
     }
 }
 void Layout::buildChildren(Box& b, Node* n) {
+    if (editable(n) && (b.kind == BoxKind::Block || b.kind == BoxKind::Flex || b.kind == BoxKind::Grid)) { b.kind = BoxKind::Block; editor(b, n); return; }
     const std::string& t = n->tag; bool native = t == "table" ? b.style->appearance == Appearance::Auto : b.style->native();
-    if (isReplacedTag(t)) { b.kind = BoxKind::Replaced; b.viewKind = t == "img" ? ViewKind::Image : ViewKind::Container; if (t == "img") { b.image = n->attrOr("src"); if (!b.image.empty()) { img.size(b.image, b.natW, b.natH); if (img.isVector(b.image)) { b.viewKind = ViewKind::Canvas; if (b.natH > 0) b.natRatio = b.natW / b.natH; } } } else if (t == "canvas" || t == "svg") { b.viewKind = ViewKind::Canvas; img.canvasSize(n, b.natW, b.natH, b.natRatio); } else { b.natW = 300; b.natH = 150; std::string w = "etiqueta no soportada: <" + t + ">"; if (std::find(warnings.begin(), warnings.end(), w) == warnings.end()) warnings.push_back(w); } return; }
+    if (isReplacedTag(t)) { b.kind = BoxKind::Replaced; b.viewKind = t == "img" ? ViewKind::Image : ViewKind::Container; if (t == "img") { b.image = n->attrOr("src"); if (!b.image.empty()) { img.size(b.image, b.natW, b.natH); if (img.isVector(b.image)) { b.viewKind = ViewKind::Canvas; if (b.natH > 0) b.natRatio = b.natW / b.natH; } } } else if (t == "video" || t == "audio") { b.viewKind = img.mediaKind(n); img.canvasSize(n, b.natW, b.natH, b.natRatio); } else if (t == "canvas" || t == "svg") { b.viewKind = ViewKind::Canvas; img.canvasSize(n, b.natW, b.natH, b.natRatio); } else if (t == "iframe") { b.natW = 300; b.natH = 150; } else { b.natW = 300; b.natH = 150; std::string w = "etiqueta no soportada: <" + t + ">"; if (std::find(warnings.begin(), warnings.end(), w) == warnings.end()) warnings.push_back(w); } return; }
     if (isControlTag(t)) {
-        if (n->inputType() == "color") { b.kind = BoxKind::Block; b.viewKind = ViewKind::Button; b.control = {}; b.control.native = false; b.control.enabled = !n->disabled(); auto s = std::make_shared<Style>(*b.style); Color c; s->background = parseColorString(n->value, c) ? c : Color::rgba(0, 0, 0); s->gradient.clear(); s->bgImage.clear(); b.style = s; return; }  // muestra el color; el clic abre el selector del sistema
-        if (t == "button" && !native) { b.viewKind = ViewKind::Button; b.control.kind = ViewKind::Button; b.control.native = false; b.control.enabled = !n->disabled(); if (b.kind != BoxKind::Flex && b.kind != BoxKind::Grid) b.kind = BoxKind::Block; }
+        if (n->inputType() == "color") { b.kind = BoxKind::Block; b.viewKind = ViewKind::Button; *b.control = {}; b.control->native = false; b.control->enabled = !n->disabled(); auto s = std::make_shared<Style>(*b.style); Color c; s->background = parseColorString(n->value, c) ? c : Color::rgba(0, 0, 0); s->gradient.clear(); s->bgImage.clear(); b.style = s; return; }  // muestra el color; el clic abre el selector del sistema
+        if (t == "button" && !native) { b.viewKind = ViewKind::Button; b.control->kind = ViewKind::Button; b.control->native = false; b.control->enabled = !n->disabled(); if (b.kind != BoxKind::Flex && b.kind != BoxKind::Grid) b.kind = BoxKind::Block; }
         else { setupControl(b, n); return; }
     }
-    if (t == "table" && native && b.kind == BoxKind::Table) { TableData d; if (nativeTableOk(n, d)) { b.kind = BoxKind::NativeTable; b.viewKind = ViewKind::Table; b.table = std::move(d); return; } }
+    if (t == "table" && native && b.kind == BoxKind::Table) { TableData d; if (nativeTableOk(n, d)) { b.kind = BoxKind::NativeTable; b.viewKind = ViewKind::Table; *b.table = std::move(d); return; } }
     if (t == "li" && b.style->display == Display::ListItem && b.style->listStyle != ListStyle::None) {
         // El marcador es una caja absoluta a la izquierda del elemento, como list-style-position: outside.
         std::string mk; switch (b.style->listStyle) { case ListStyle::Decimal: { int i = 0; if (n->parent) { i = atoi(n->parent->attrOr("start", "1").c_str()) - 1; for (auto* k : n->parent->children) { if (k->tag == "li") i++; if (k == n) break; } } mk = std::to_string(i) + "."; break; } case ListStyle::Circle: mk = "◦"; break; case ListStyle::Square: mk = "▪"; break; default: mk = "•"; }
@@ -138,7 +155,7 @@ static bool darkUnder(const Node* n, bool system) {
     return system;
 }
 void Layout::setupControl(Box& b, Node* n) {
-    b.kind = BoxKind::Control; ControlState& c = b.control; const Style& s = *b.style; const std::string& t = n->tag; std::string ty = n->inputType();
+    b.kind = BoxKind::Control; ControlState& c = *b.control; const Style& s = *b.style; const std::string& t = n->tag; std::string ty = n->inputType();
     c.enabled = !n->disabled(); c.native = s.native(); c.readOnly = n->has("readonly"); c.type = t == "input" ? ty : "text"; c.placeholder = n->attrOr("placeholder"); c.text = n->value;
     c.fontSize = s.fontSize; c.family = s.fontFamily; c.weight = s.fontWeight; c.italic = s.italic; c.color = s.color; c.tint = s.accentColor; c.align = s.textAlign; c.placeholderColor = n->placeholder; c.dark = darkUnder(n, env.dark);
     auto f = [&](const char* a, float d) { auto* v = n->attr(a); if (!v) return d; char* e; float x = strtof(v->c_str(), &e); return e == v->c_str() ? d : x; };
@@ -182,5 +199,5 @@ void Layout::fixTable(Box& b) {
     };
     rows(b);
 }
-std::unique_ptr<Box> Layout::build(Node* root) { warnings.clear(); if (!root || !root->style || root->style->display == Display::None) return nullptr; auto b = makeBox(root, root->style, 0); buildChildren(*b, root); uint32_t q = 0; std::function<void(Box&)> num = [&](Box& k) { k.seq = q++; for (auto& c : k.kids) num(*c); }; num(*b); return b; }
+std::unique_ptr<Box> Layout::build(Node* root) { warnings.clear(); if (!root || !root->style || root->style->display == Display::None) return nullptr; auto b = makeBox(root, root->style, 0); buildChildren(*b, root); uint32_t q = 0; std::function<void(Box&)> num = [&](Box& k) { k.seq = q++; k.laid = false; k.abs.clear(); uint32_t i = 0; for (auto& c : k.kids) { c->at = i++; num(*c); } }; num(*b); return b; }
 }  // namespace w2n

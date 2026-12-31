@@ -1129,7 +1129,10 @@ int js_aot_generate(JSContext *ctx, const uint8_t *buf, size_t len, const JSAotO
     js_aot_bind(rt, NULL, 0, NULL);
     rt->aot_read_func = aot_on_read;
     rt->aot_read_opaque = &all;
+    /* el bytecode solo guarda posiciones: sin el texto, aot_sources() no sabe dónde está cada función */
+    JS_SetReadSource(ctx, opt->source, opt->source ? opt->source_len : 0);
     v = JS_ReadObject(ctx, buf, len, JS_READ_OBJ_BYTECODE);
+    JS_SetReadSource(ctx, NULL, 0);
     rt->aot_read_func = NULL;
     if (JS_IsException(v) || all.error)
         goto end;

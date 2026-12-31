@@ -55,13 +55,14 @@ static bool parseCompound(TS& q, Compound& c, Selector& sel) {
             const Token n = q.cur(); std::string s = lower(n.s);
             if (n.is(Tok::Ident)) {
                 q.p++;
+                if (el && (s == "slotted" || s == "part")) return false;
                 if (s == "before" || s == "after") { sel.pseudo = s == "before" ? PseudoEl::Before : PseudoEl::After; sel.spec += 1; any = true; continue; }
-                if (el) { sel.pseudo = s == "placeholder" ? PseudoEl::Placeholder : PseudoEl::Unsupported; sel.spec += 1; any = true; continue; }
+                if (el) { sel.pseudo = s == "placeholder" ? PseudoEl::Placeholder : s == "selection" ? PseudoEl::Selection : s == "backdrop" ? PseudoEl::Backdrop : PseudoEl::Unsupported; sel.spec += 1; any = true; continue; }
                 static const std::unordered_map<std::string, Simple::K> m = {{"hover", Simple::Hover}, {"active", Simple::Active}, {"focus", Simple::Focus}, {"focus-visible", Simple::FocusVisible}, {"focus-within", Simple::FocusWithin}, {"checked", Simple::Checked},
-                    {"disabled", Simple::Disabled}, {"enabled", Simple::Enabled}, {"root", Simple::Root}, {"host", Simple::Never}, {"-moz-focusring", Simple::Never}, {"-moz-ui-invalid", Simple::Never}, {"autofill", Simple::Never}, {"fullscreen", Simple::Never}, {"modal", Simple::Never}, {"popover-open", Simple::Never}, {"empty", Simple::Empty}, {"link", Simple::Link}, {"any-link", Simple::Link}, {"visited", Simple::Never}, {"target", Simple::Never}, {"placeholder-shown", Simple::PlaceholderShown},
+                    {"disabled", Simple::Disabled}, {"enabled", Simple::Enabled}, {"root", Simple::Root}, {"host", Simple::Host}, {"defined", Simple::Defined}, {"open", Simple::Open}, {"valid", Simple::Valid}, {"invalid", Simple::Invalid}, {"user-invalid", Simple::Never}, {"scope", Simple::Host}, {"-moz-focusring", Simple::Never}, {"-moz-ui-invalid", Simple::Never}, {"autofill", Simple::Never}, {"fullscreen", Simple::Never}, {"modal", Simple::Modal}, {"popover-open", Simple::PopoverOpen}, {"empty", Simple::Empty}, {"link", Simple::Link}, {"any-link", Simple::Link}, {"visited", Simple::Never}, {"target", Simple::Never}, {"placeholder-shown", Simple::PlaceholderShown},
                     {"required", Simple::Required}, {"optional", Simple::Optional}, {"read-only", Simple::ReadOnly}, {"indeterminate", Simple::Indeterminate}};
                 sel.spec += 1 << 10;
-                if (auto it = m.find(s); it != m.end()) add(it->second);
+                if (auto it = m.find(s); it != m.end()) { add(it->second); if (it->second == Simple::Host) sel.special |= 1; }
                 else if (s == "first-child") { auto& x = add(Simple::Nth); x.b = 1; } else if (s == "last-child") { auto& x = add(Simple::NthLast); x.b = 1; }
                 else if (s == "only-child") { add(Simple::Nth).b = 1; add(Simple::NthLast).b = 1; }
                 else if (s == "first-of-type") add(Simple::NthType).b = 1; else if (s == "last-of-type") add(Simple::NthLastType).b = 1;
@@ -73,7 +74,11 @@ static bool parseCompound(TS& q, Compound& c, Selector& sel) {
                 else if (s == "not" || s == "is" || s == "where" || s == "matches" || s == "has") {
                     auto& x = add(s == "not" ? Simple::Not : s == "where" ? Simple::Where : s == "has" ? Simple::Has : Simple::Is); if (!parseSelectorList(a, b, x.subs, s == "has")) return false;
                     uint32_t mx = 0; for (auto& k : x.subs) mx = std::max(mx, k.spec); if (s != "where") sel.spec += mx;
-                } else return false;
+                } else if ((s == "host" || s == "host-context") && !el) { auto& x = add(s == "host" ? Simple::Host : Simple::HostContext); if (!parseSelectorList(a, b, x.subs)) return false; uint32_t mx = 0; for (auto& k : x.subs) mx = std::max(mx, k.spec); sel.spec += (1 << 10) + mx; sel.special |= 1; }
+                else if (s == "slotted" && el) { auto& x = add(Simple::Slotted); if (!parseSelectorList(a, b, x.subs)) return false; uint32_t mx = 0; for (auto& k : x.subs) mx = std::max(mx, k.spec); sel.spec += 1 + mx; sel.special |= 2; }
+                else if (s == "part" && el) { auto& x = add(Simple::Part); for (const Token* p = a; p < b; p++) if (p->is(Tok::Ident)) x.name += (x.name.empty() ? "" : " ") + p->s; sel.spec += 1; sel.special |= 4; }
+                else if (s == "lang" || s == "dir") { auto& x = add(s == "lang" ? Simple::Lang : Simple::Dir); for (const Token* p = a; p < b; p++) if (p->is(Tok::Ident) || p->is(Tok::String)) x.name = lower(p->s); sel.spec += 1 << 10; }
+                else return false;
             } else return false;
         } else break;
     }
@@ -115,6 +120,7 @@ static bool hasMatch(const Selector& s, const Node* n) {
     else for (auto* k : n->children) go(k, c == ' ' || s.chain.size() > 1);
     return f;
 }
+static thread_local const Node* gHost = nullptr;  // anfitrión del árbol de la hoja que se está comparando
 static bool simpleOk(const Simple& s, const Node* n, const Node* scope) {
     switch (s.k) {
         case Simple::Tag: return n->tag == s.name;
@@ -136,11 +142,18 @@ static bool simpleOk(const Simple& s, const Node* n, const Node* scope) {
         case Simple::Link: return (n->tag == "a" || n->tag == "area") && n->has("href");
         case Simple::PlaceholderShown: return n->has("placeholder") && n->value.empty(); case Simple::Required: return n->has("required"); case Simple::Optional: return isField(n) && !n->has("required");
         case Simple::ReadOnly: return !(n->tag == "input" || n->tag == "textarea") || n->has("readonly"); case Simple::Indeterminate: return n->tag == "progress" && !n->has("value"); case Simple::Never: return false;
+        case Simple::Host: if (!gHost) return n == scope || (!scope && !n->parent); if (n != gHost) return false; if (s.subs.empty()) return true; { const Node* h = gHost; gHost = nullptr; bool ok = false; for (auto& k : s.subs) ok |= matches(k, n); gHost = h; return ok; }
+        case Simple::HostContext: { if (n != gHost) return false; const Node* h = gHost; gHost = nullptr; bool ok = false; for (const Node* p = n; p && !ok; p = p->flat()) for (auto& k : s.subs) ok |= matches(k, p); gHost = h; return ok; }
+        case Simple::Slotted: case Simple::Part: return true;  // los comprueba matchesIn
+        case Simple::Defined: return !n->undefined; case Simple::PopoverOpen: return n->top == 1; case Simple::Modal: return n->top == 2; case Simple::Open: return n->has("open") || n->top;
+        case Simple::Valid: case Simple::Invalid: { if (!isField(n) && n->tag != "form") return false; bool bad = n->tag != "form" && !n->disabled() && n->has("required") && (n->inputType() == "checkbox" ? !n->checked : n->value.empty()); return bad == (s.k == Simple::Invalid); }
+        case Simple::Lang: for (const Node* p = n; p; p = p->up()) if (auto* a = p->attr("lang")) { std::string l = lower(*a); return l == s.name || l.rfind(s.name + "-", 0) == 0; } return false; case Simple::Dir: for (const Node* p = n; p; p = p->up()) if (auto* a = p->attr("dir")) return lower(*a) == s.name; return s.name == "ltr";
     }
     return false;
 }
 static const Node* prevEl(const Node* n) { if (!n->parent) return nullptr; const Node* p = nullptr; for (auto* k : n->parent->children) { if (k == n) return p; if (!k->isText) p = k; } return nullptr; }
 static bool matchFrom(const Selector& s, int i, const Node* n, const Node* scope) {
+    if (gHost && n == gHost && (s.special & 1) == 0) return false; if (gHost && n == gHost) { bool h = false; for (auto& p : s.chain[i].parts) h |= p.k == Simple::Host || p.k == Simple::HostContext; if (!h) return false; }
     for (auto& p : s.chain[i].parts) if (!simpleOk(p, n, scope)) return false;
     char c = s.chain[i].comb;
     if (i == 0) {  // selector relativo (:has): el ancla es scope
@@ -148,13 +161,21 @@ static bool matchFrom(const Selector& s, int i, const Node* n, const Node* scope
         if (c == '>') return n->parent == scope; if (c == '+') return prevEl(n) == scope; if (c == '~') { for (auto* k = prevEl(n); k; k = prevEl(k)) if (k == scope) return true; return false; }
         return n != scope && scope->contains(n);
     }
-    if (c == '>') return n->parent && matchFrom(s, i - 1, n->parent, scope);
+    auto upTo = [](const Node* k) -> const Node* { const Node* p = k == gHost ? nullptr : k->parent; return p && p->host ? p->host == gHost ? p->host : nullptr : p; }; if (c == '>') { auto* p = upTo(n); return p && matchFrom(s, i - 1, p, scope); }
     if (c == '+') { auto* k = prevEl(n); return k && matchFrom(s, i - 1, k, scope); }
     if (c == '~') { for (auto* k = prevEl(n); k; k = prevEl(k)) if (matchFrom(s, i - 1, k, scope)) return true; return false; }
-    for (auto* k = n->parent; k; k = k->parent) if (matchFrom(s, i - 1, k, scope)) return true;
+    for (auto* k = upTo(n); k; k = upTo(k)) if (matchFrom(s, i - 1, k, scope)) return true;
     return false;
 }
 bool matches(const Selector& s, const Node* n, const Node* scope) { return !n->isText && matchFrom(s, (int)s.chain.size() - 1, n, scope); }
+
+static bool matchHost(const Selector& s, const Node* n, const Node* h) { gHost = h; bool r = matches(s, n); gHost = nullptr; return r; }
+bool matchesIn(const Selector& s, const Node* n, const Node* root, bool ua) {
+    if (ua) return matches(s, n); const Node* t = n->tree(); const Node* mine = t->host ? t : nullptr; const Node* h = root ? root->host : nullptr;
+    if (s.special & 2) { const Node* k = n->slot; if (!k || k->tree() != root) return false; bool ok = false; for (auto& p : s.chain.back().parts) if (p.k == Simple::Slotted) for (auto& x : p.subs) ok |= matches(x, n); return ok && matchHost(s, k, h); }
+    if (s.special & 4) { if (!mine || !n->has("part")) return false; const Node* k = mine->host; if ((k->tree()->host ? k->tree() : nullptr) != root) return false; std::string v = " " + n->attrOr("part") + " "; for (auto& p : s.chain.back().parts) if (p.k == Simple::Part) for (size_t i = 0; i < p.name.size();) { size_t j = p.name.find(' ', i); if (j == std::string::npos) j = p.name.size(); if (v.find(" " + p.name.substr(i, j - i) + " ") == std::string::npos) return false; i = j + 1; } return matchHost(s, k, h); }
+    if (root == mine) return n == h ? false : matchHost(s, n, h); return h && n == h && (s.special & 1) && matchHost(s, n, h);
+}
 
 // ================================================================ declaraciones y reglas
 static bool hasVar(const Token* a, const Token* b) { for (; a < b; a++) if (a->func("var") || a->func("env")) return true; return false; }
@@ -190,7 +211,7 @@ static void parseDeclTokens(TS q, std::vector<Decl>& out, std::vector<std::strin
         } else if (id >= 0) {
             if (!dc.hasVar && !validValue(id, dc.value)) { warn(w, "valor no soportado: " + name + ": " + tokensToString(dc.value)); continue; }
             dc.prop = id; out.push_back(std::move(dc));
-        } else if (name[0] != '-') { static const std::set<std::string> quiet{"will-change", "contain", "isolation", "text-rendering", "scroll-behavior", "scrollbar-width", "scrollbar-color", "scrollbar-gutter", "overscroll-behavior", "overscroll-behavior-x", "overscroll-behavior-y", "tab-size", "font-smooth", "content-visibility", "color-scheme", "text-size-adjust", "caret-color", "resize", "font-variant-numeric", "font-feature-settings", "user-drag", "print-color-adjust"}; bool none = (name == "outline" || name == "filter" || name == "backdrop-filter" || name == "text-shadow" || name == "clip-path" || name == "outline-style" || name == "outline-width") && !dc.value.empty() && (dc.value[0].ident("none") || (dc.value[0].is(Tok::Num) && dc.value[0].num == 0)); if (!quiet.count(name) && !none) warn(w, "propiedad no soportada: " + name); }  // las de quiet solo son ajustes finos: ignorarlas no cambia el contenido
+        } else if (name[0] != '-') { static const std::set<std::string> quiet{"will-change", "contain", "text-rendering", "scroll-behavior", "scrollbar-width", "scrollbar-color", "scrollbar-gutter", "overscroll-behavior", "overscroll-behavior-x", "overscroll-behavior-y", "tab-size", "font-smooth", "content-visibility", "color-scheme", "text-size-adjust", "caret-color", "resize", "font-variant-numeric", "font-feature-settings", "user-drag", "print-color-adjust"}; bool none = (name == "outline" || name == "clip-path" || name == "outline-style" || name == "outline-width") && !dc.value.empty() && (dc.value[0].ident("none") || (dc.value[0].is(Tok::Num) && dc.value[0].num == 0)); if (!quiet.count(name) && !none) warn(w, "propiedad no soportada: " + name); }  // las de quiet solo son ajustes finos: ignorarlas no cambia el contenido
     }
 }
 std::vector<Decl> parseDecls(std::string_view css, std::vector<std::string>* w) { Tokens t = tokenizeCss(css); std::vector<Decl> r; parseDeclTokens({t.data(), t.data() + t.size()}, r, w); return r; }
@@ -200,7 +221,7 @@ static std::vector<std::string> layerNames(const Tokens& p, const std::string& p
 // nest: selector de la regla que contiene a esta (anidamiento de CSS). nullptr en el nivel superior.
 static void parseRules(StyleSheet& s, TS q, bool ua, const StyleSheet::Import& imp, int media, int depth, int layer = -1, const Tokens* nest = nullptr);
 static void styleBlock(StyleSheet& s, const Tokens& sel, TS body, bool ua, int media, int depth, int layer) {  // declaraciones y reglas anidadas
-    Rule r; r.ua = ua; r.media = media; r.layer = layer; if (!parseSelectorList(sel.data(), sel.data() + sel.size(), r.selectors)) { warn(&s.warnings, "selector no soportado: " + tokensToString(sel)); return; } for (auto& k : r.selectors) if (k.pseudo == PseudoEl::Unsupported) if (tokensToString(sel).find("::-webkit-scrollbar") == std::string::npos) warn(&s.warnings, "pseudoelemento no soportado: " + tokensToString(sel));
+    Rule r; r.ua = ua; r.media = media; r.layer = layer; r.container = s.curContainer; if (!parseSelectorList(sel.data(), sel.data() + sel.size(), r.selectors)) { warn(&s.warnings, "selector no soportado: " + tokensToString(sel)); return; } for (auto& k : r.selectors) if (k.pseudo == PseudoEl::Unsupported) if (tokensToString(sel).find("::-webkit-scrollbar") == std::string::npos) warn(&s.warnings, "pseudoelemento no soportado: " + tokensToString(sel));
     Tokens flat, inner; bool any = false; while (!body.end()) { body.ws(); if (body.end()) break; const Token* a = body.p; if (body.cur().is(Tok::Semi)) { body.p++; continue; } bool cust = body.cur().is(Tok::Ident) && body.cur().s.rfind("--", 0) == 0; int d = 0; const Token* g = a; for (; g < body.e; g++) { if (!d && (g->is(Tok::Semi) || (!cust && g->is(Tok::LBrace)))) break; if (g->is(Tok::Func) || g->is(Tok::LParen) || g->is(Tok::LBracket) || g->is(Tok::LBrace)) d++; else if (g->is(Tok::RParen) || g->is(Tok::RBracket) || g->is(Tok::RBrace)) d--; } if (g < body.e && g->is(Tok::LBrace)) { body.p = g; body.block(); inner.insert(inner.end(), a, body.p); any = true; } else { flat.insert(flat.end(), a, g); flat.push_back({Tok::Semi}); body.p = g; } }
     parseDeclTokens({flat.data(), flat.data() + flat.size()}, r.decls, &s.warnings); if (!r.decls.empty() || !any) s.rules.push_back(std::move(r)); if (any && depth < 12) parseRules(s, {inner.data(), inner.data() + inner.size()}, ua, {}, media, depth + 1, layer, &sel);
 }
@@ -224,6 +245,7 @@ static void parseRules(StyleSheet& s, TS q, bool ua, const StyleSheet::Import& i
             if (n == "media") {
                 Tokens m = prelude; if (media >= 0) { m = s.media[media]; m.push_back({Tok::Ident, 0, 0, "and"}); m.push_back({Tok::LParen}); m.insert(m.end(), prelude.begin(), prelude.end()); m.push_back({Tok::RParen}); }
                 s.media.push_back(m); sub(body, (int)s.media.size() - 1, layer);
+            } else if (n == "container") { StyleSheet::Container c; c.up = s.curContainer; size_t i = 0; if (!prelude.empty() && prelude[0].is(Tok::Ident) && !prelude[0].ident("not")) { c.name = prelude[0].s; i = 1; } c.cond.assign(prelude.begin() + i, prelude.end()); s.containers.push_back(c); int was = s.curContainer; s.curContainer = (int)s.containers.size() - 1; sub(body, media, layer); s.curContainer = was;
             } else if (n == "layer") { std::string base = layer < 0 ? "" : s.layers[layer]; sub(body, media, layerId(s, prelude.empty() ? "" : layerNames(prelude, base)[0])); } else if (n == "property") continue;
             else if (n == "supports") {
                 bool neg = !prelude.empty() && prelude[0].ident("not"), ok = false; TS k{prelude.data(), prelude.data() + prelude.size()};
@@ -256,11 +278,12 @@ void StyleSheet::parse(std::string_view css, bool ua, const Import& imp, int m, 
 bool StyleSheet::mediaMatches(int i, const Env& env) const { return i < 0 || evalMedia(media[i], env); }
 
 // ================================================================ media queries
+static thread_local const Style* gCont = nullptr; static thread_local bool gContH = false;  // evaluando @container
 static bool mediaExpr(TS& q, const Env& env);
 static bool lenPx(const Token& t, float& v) { if (t.is(Tok::Num)) { v = t.num; return true; } if (!t.is(Tok::Dim)) return false; std::string u = lower(t.s); if (u == "px") v = t.num; else if (u == "em" || u == "rem") v = t.num * 16; else if (u == "dppx" || u == "x") v = t.num; else if (u == "dpi") v = t.num / 96; else return false; return true; }
 static bool feature(TS q, const Env& env) {
     q.ws(); if (q.cur().is(Tok::LParen) || q.cur().ident("not")) return mediaExpr(q, env);
-    auto val = [&](const std::string& n, float& v) { if (n == "width") v = env.width; else if (n == "height") v = env.height; else if (n == "aspect-ratio") v = env.width / env.height; else if (n == "resolution") v = env.scale; else return false; return true; };
+    auto val = [&](const std::string& n, float& v) { if (n == "width" || (gCont && n == "inline-size")) v = env.width; else if (n == "height" || (gCont && n == "block-size")) v = env.height; else if (n == "aspect-ratio") v = env.width / env.height; else if (n == "resolution") v = env.scale; else return false; return true; };
     auto numAt = [&](TS& k, float& v) { if (!lenPx(k.cur(), v)) return false; k.p++; k.ws(); if (k.cur().delim('/')) { k.p++; k.ws(); float d; if (!lenPx(k.cur(), d)) return false; v /= d; k.p++; k.ws(); } return true; };
     auto cmp = [&](TS& k, int& op) { bool lt = k.cur().delim('<'), gt = k.cur().delim('>'), eq = k.cur().delim('='); if (!lt && !gt && !eq) return false; k.p++; bool e2 = eq; if (!eq && k.cur().delim('=')) { e2 = true; k.p++; } k.ws(); op = lt ? (e2 ? -2 : -1) : gt ? (e2 ? 2 : 1) : 0; return true; };
     auto test = [](float a, int op, float b) { return op == 0 ? std::fabs(a - b) < .01f : op == -1 ? a < b : op == -2 ? a <= b : op == 1 ? a > b : a >= b; };
@@ -288,12 +311,13 @@ static bool mediaExpr(TS& q, const Env& env) {
     while (true) {
         q.ws(); if (q.end()) break; bool neg = false, r = false;
         if (q.cur().ident("not")) { neg = true; q.p++; q.ws(); } if (q.cur().ident("only")) { q.p++; q.ws(); }
-        if (q.cur().is(Tok::LParen)) { auto [a, b] = q.block(); r = feature({a, b}, env); } else if (q.cur().is(Tok::Ident)) { r = q.cur().ident("all") || q.cur().ident("screen"); q.p++; } else return false;
+        if (q.cur().is(Tok::LParen)) { auto [a, b] = q.block(); r = feature({a, b}, env); } else if (gCont && q.cur().func("style")) { auto [a, b] = q.block(); const Token* k = a; while (k < b && k->is(Tok::WS)) k++; if (k < b) { std::string n = k->s; while (k < b && !k->is(Tok::Colon)) k++; auto trim = [](std::string x) { size_t i = x.find_first_not_of(' '), j = x.find_last_not_of(' '); return i == std::string::npos ? std::string() : x.substr(i, j - i + 1); }; std::string want = k < b ? trim(tokensToString(Tokens(k + 1, b))) : ""; if (gCont->custom) if (auto it = gCont->custom->find(n); it != gCont->custom->end()) r = want.empty() || trim(tokensToString(it->second)) == want; } } else if (q.cur().is(Tok::Ident)) { r = q.cur().ident("all") || q.cur().ident("screen"); q.p++; } else return false;
         if (neg) r = !r; res = first ? r : orMode ? (res || r) : (res && r); first = false; q.ws();
         if (q.cur().ident("and")) { orMode = false; q.p++; } else if (q.cur().ident("or")) { orMode = true; q.p++; } else break;
     }
     return res && q.end();
 }
+bool evalContainer(const Tokens& t, float w, float h, bool sizeH, const Style& s) { Env e; e.width = w; e.height = sizeH ? h : NAN; gCont = &s; gContH = sizeH; TS q{t.data(), t.data() + t.size()}; bool r = mediaExpr(q, e); gCont = nullptr; return r; }
 bool evalMedia(const Tokens& t, const Env& env) {
     if (t.empty()) return true; const Token *a = t.data(), *e = a + t.size(); int d = 0;
     for (const Token* p = a;; p++) {
@@ -304,18 +328,18 @@ bool evalMedia(const Tokens& t, const Env& env) {
 
 // ================================================================ índice
 void RuleIndex::build(const std::vector<const StyleSheet*>& sheets, const Env& env) {
-    id.clear(); cls.clear(); tag.clear(); any.clear(); usesHover = usesActive = usesFocus = false; styleAttr = 0; uint32_t order = 0;
+    id.clear(); ids.clear(); cls.clear(); tag.clear(); any.clear(); usesHover = usesActive = usesFocus = usesContainer = usesSelection = wide = usesSibling = usesNth = usesEdge = usesEmpty = usesWithin = usesIdAttr = false; styleAttr = 0; uint32_t order = 0;
     // Prioridad de @layer: por orden de aparición. Lo que está directamente en una capa gana a sus subcapas.
     std::map<std::string, int> seen; std::map<std::vector<int>, int> rank; auto key = [&](const std::string& n) { std::vector<int> k; for (size_t i = 0;;) { size_t j = n.find('.', i); std::string p = n.substr(0, j); k.push_back(seen.emplace(p, (int)seen.size()).first->second); if (j == std::string::npos) break; i = j + 1; } k.push_back(1 << 30); return k; }; for (auto* sh : sheets) for (auto& l : sh->layers) rank[key(l)] = 0; int rk = 0; for (auto& r : rank) r.second = ++rk;
-    std::function<void(const Selector&)> scan = [&](const Selector& s) { for (auto& c : s.chain) for (auto& p : c.parts) { usesHover |= p.k == Simple::Hover; usesActive |= p.k == Simple::Active; usesFocus |= p.k == Simple::Focus || p.k == Simple::FocusVisible || p.k == Simple::FocusWithin; for (auto& x : p.subs) scan(x); } };
+    std::function<void(const Selector&)> scan = [&](const Selector& s) { for (auto& c : s.chain) { usesSibling |= c.comb == '+' || c.comb == '~'; for (auto& p : c.parts) { wide |= p.k == Simple::Has || p.k == Simple::Valid || p.k == Simple::Invalid || p.k == Simple::Indeterminate || p.k == Simple::HostContext; if (p.k == Simple::Nth || p.k == Simple::NthLast) (p.a == 0 && p.b == 1 && p.subs.empty() ? usesEdge : usesNth) = true; usesNth |= p.k == Simple::NthType || p.k == Simple::NthLastType; usesEmpty |= p.k == Simple::Empty; usesWithin |= p.k == Simple::FocusWithin; if (p.k == Simple::Id) ids.insert(p.name); usesIdAttr |= p.k == Simple::Attr && p.name == "id"; usesHover |= p.k == Simple::Hover; usesActive |= p.k == Simple::Active; usesFocus |= p.k == Simple::Focus || p.k == Simple::FocusVisible || p.k == Simple::FocusWithin; for (auto& x : p.subs) scan(x); } } };
     std::function<void(const Selector&, int)> own = [&](const Selector& s, int level) { bool down = true; for (size_t i = s.chain.size(); i-- > 0;) { int l = i + 1 == s.chain.size() ? level : down ? std::max(level, 2) : 3; for (auto& p : s.chain[i].parts) { if (p.k == Simple::Attr && p.name == "style") styleAttr = std::max(styleAttr, l); for (auto& x : p.subs) own(x, p.k == Simple::Is || p.k == Simple::Where || p.k == Simple::Not ? l : 3); } down &= s.chain[i].comb != '+' && s.chain[i].comb != '~'; } };
     for (auto* sh : sheets) {
         std::vector<char> ok(sh->media.size()); for (size_t i = 0; i < ok.size(); i++) ok[i] = evalMedia(sh->media[i], env);
         for (auto& r : sh->rules) {
             order++; if (r.media >= 0 && !ok[r.media]) continue;
             for (auto& s : r.selectors) {
-                if (s.pseudo == PseudoEl::Unsupported) continue; scan(s); own(s, 1); Ref ref{&r, &s, order, r.ua ? 0 : r.layer >= 0 ? rank[key(sh->layers[r.layer])] : 1 << 20}; const Simple *bi = nullptr, *bc = nullptr, *bt = nullptr;
-                for (auto& p : s.chain.back().parts) { if (p.k == Simple::Id) bi = &p; else if (p.k == Simple::Class) bc = &p; else if (p.k == Simple::Tag) bt = &p; }
+                if (s.pseudo == PseudoEl::Unsupported) continue; scan(s); own(s, 1); Ref ref{&r, &s, order, r.ua ? 0 : r.layer >= 0 ? rank[key(sh->layers[r.layer])] : 1 << 20, sh}; usesContainer |= r.container >= 0; usesSelection |= s.pseudo == PseudoEl::Selection; const Simple *bi = nullptr, *bc = nullptr, *bt = nullptr;
+                if (!(s.special & 6)) for (auto& p : s.chain.back().parts) { if (p.k == Simple::Id) bi = &p; else if (p.k == Simple::Class) bc = &p; else if (p.k == Simple::Tag) bt = &p; }
                 (bi ? id[bi->name] : bc ? cls[bc->name] : bt ? tag[bt->name] : any).push_back(ref);
             }
         }
@@ -334,13 +358,14 @@ std::string uaStylesheet(const Env& e) {
     const H& h = hs[(int)e.platform]; std::string r = R"(
 html,body,div,section,article,aside,header,footer,main,nav,p,h1,h2,h3,h4,h5,h6,ul,ol,dl,dt,dd,figure,figcaption,blockquote,pre,form,fieldset,legend,address,details,summary,hr,search,hgroup{display:block}
 head,script,style,title,meta,link,template,noscript,base,datalist,area,param,source,track,dialog:not([open]),[hidden]{display:none}
-li{display:list-item} img,video,canvas,svg{display:inline-block}
+slot{display:contents} [popover]:not(:popover-open){display:none} [popover]{position:fixed;top:0;right:0;bottom:0;left:0;width:fit-content;height:fit-content;margin:auto;border:1px solid -w2n-separator;padding:.25em;overflow:auto;color:CanvasText;background:Canvas} :popover-open:not(dialog[open]){display:block} dialog:modal{position:fixed;overflow:auto;max-height:90%} dialog::backdrop{background:rgba(0,0,0,.1)}
+li{display:list-item} img,video,audio,canvas,svg,iframe{display:inline-block} iframe{border:2px inset;overflow:hidden} video{object-fit:contain} audio{width:300px;height:54px} audio:not([controls]){display:none}
 a:any-link{color:LinkText;cursor:pointer;text-decoration:underline}
 b,strong{font-weight:bolder} i,em,cite,var,dfn{font-style:italic} u,ins{text-decoration:underline} s,del,strike{text-decoration:line-through}
 small{font-size:.85em} big{font-size:1.2em} mark{background:Highlight} sub{vertical-align:sub;font-size:.75em} sup{vertical-align:super;font-size:.75em}
 code,kbd,samp,pre,tt{font-family:ui-monospace,monospace} pre{white-space:pre}
 button,input,select,textarea,progress,meter{display:inline-block;box-sizing:border-box;font-size:inherit;margin:0;text-align:start;letter-spacing:normal;text-transform:none;line-height:normal;color:FieldText;cursor:default}
-input,select{white-space:nowrap} button{text-align:center;color:ButtonText} textarea{white-space:pre-wrap;cursor:text} label{cursor:default} input[type=hidden]{display:none} input[type=color]{display:inline-block;width:44px;height:26px;border:1px solid -w2n-separator;border-radius:6px;cursor:pointer;box-sizing:border-box}
+input,select{white-space:nowrap} button{text-align:center;color:ButtonText} textarea{white-space:pre-wrap;cursor:text} [contenteditable]:not([contenteditable=false]){cursor:text;overflow-wrap:break-word} label{cursor:default} input[type=hidden]{display:none} input[type=color]{display:inline-block;width:44px;height:26px;border:1px solid -w2n-separator;border-radius:6px;cursor:pointer;box-sizing:border-box}
 button:disabled,input:disabled,select:disabled,textarea:disabled{color:GrayText}
 table{display:table;box-sizing:border-box;border-spacing:0} tr{display:table-row} td,th{display:table-cell;vertical-align:middle;padding:4px 8px} th{font-weight:600;text-align:start} thead{display:table-header-group} tbody{display:table-row-group} tfoot{display:table-footer-group} caption{display:table-caption;text-align:center} col,colgroup{display:table-column}
 hr{border:0;border-top:1px solid -w2n-separator;margin:.75em 0} blockquote{margin:0 0 1em;padding-left:1em;border-left:3px solid -w2n-separator} fieldset{border:1px solid -w2n-separator;border-radius:8px;padding:.6em .9em;margin:0} legend{font-weight:600}

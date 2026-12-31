@@ -59,17 +59,21 @@ final class Styler {
 
     // ================================================================ texto
     /** Aplica fuente, color y decoración de un rango. */
+    /** Skia calcula sigma = 0.57735 * radio + 0.5. */
+    static float radius(float sigma) { return sigma <= .5f ? 0 : (sigma - .5f) / .57735f; }
     static final class RunSpan extends MetricAffectingSpan {
-        final int index, color, bg, deco; final Typeface tf; final float size, spacing, rise;
-        RunSpan(Styler s, Data.Run r, int i) { index = i; color = s.color(r.color); bg = r.background.empty() ? 0 : s.color(r.background); deco = r.deco; tf = s.typeface(r.family, r.weight, r.italic); size = r.size * s.d; spacing = r.size > 0 ? r.spacing / r.size : 0; rise = r.rise * s.d; }
+        final int index, color, bg, deco; final Typeface tf; final float size, spacing, rise; Data.Shadow sh; float d; Styler st;
+        RunSpan(Styler s, Data.Run r, int i) { index = i; color = s.color(r.color); bg = r.background.empty() ? 0 : s.color(r.background); deco = r.deco; tf = s.typeface(r.family, r.weight, r.italic); size = r.size * s.d; spacing = r.size > 0 ? r.spacing / r.size : 0; rise = r.rise * s.d; if (r.shadow.length == 1) { sh = r.shadow[0]; d = s.d; st = s; } }
         @Override public void updateMeasureState(TextPaint p) { p.setTypeface(tf); p.setTextSize(size); p.setLetterSpacing(spacing); p.baselineShift -= Math.round(rise); }
-        @Override public void updateDrawState(TextPaint p) { updateMeasureState(p); p.setColor(color); p.bgColor = bg; p.setUnderlineText((deco & 1) != 0); p.setStrikeThruText((deco & 2) != 0); }
+        @Override public void updateDrawState(TextPaint p) { updateMeasureState(p); p.setColor(color); p.bgColor = bg; p.setUnderlineText((deco & 1) != 0); p.setStrikeThruText((deco & 2) != 0); if (sh != null) p.setShadowLayer(Math.max(.01f, radius(sh.blur * d / 2)), sh.x * d, sh.y * d, st.color(sh.color)); }
     }
     /** line-height de CSS: reparte el espacio extra arriba y abajo de la línea. */
     static final class LineSpan implements LineHeightSpan {
         final int h; LineSpan(int h) { this.h = h; }
         @Override public void chooseHeight(CharSequence t, int s, int e, int v, int lh, Paint.FontMetricsInt f) { int cur = f.descent - f.ascent, ex = h - cur; f.ascent -= Math.floorDiv(ex + 1, 2); f.descent = f.ascent + h; f.top = f.ascent; f.bottom = f.descent; }
     }
+    /** Párrafo de un editor: alto de línea propio y separación antes de la primera línea. */
+    static final class ParaSpan implements LineHeightSpan { final int at, before, line; ParaSpan(int at, int before, int line) { this.at = at; this.before = before; this.line = line; } @Override public void chooseHeight(CharSequence t, int s, int e, int v, int lh, Paint.FontMetricsInt f) { if (line > 0) new LineSpan(line).chooseHeight(t, s, e, v, lh, f); if (s == at) { f.ascent -= before; f.top = f.ascent; } } }
     /** Espacio para un control dentro del texto. */
     static final class GapSpan extends ReplacementSpan {
         final int w, up, down; GapSpan(int w, int up, int down) { this.w = w; this.up = up; this.down = down; }
@@ -79,8 +83,11 @@ final class Styler {
     Spannable spans(Data.Text t) {
         SpannableStringBuilder b = new SpannableStringBuilder();
         for (int i = 0; i < t.runs.length; i++) { Data.Run r = t.runs[i]; int a = b.length(); b.append(r.text); if (b.length() == a) continue; b.setSpan(new RunSpan(this, r, i), a, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE); if (r.attachment >= 0) { float[] q = t.att[r.attachment]; b.setSpan(new GapSpan(Math.round(q[0] * d), Math.round(q[2] * d), Math.round((q[1] - q[2]) * d)), a, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE); } }
-        if (t.lineHeight > 0 && b.length() > 0) b.setSpan(new LineSpan(Math.round(t.lineHeight * d)), 0, b.length(), Spanned.SPAN_INCLUSIVE_INCLUSIVE); return b;
+        if (t.editable) { int a = 0; for (float[] q : t.paras) { int e = a; while (e < b.length() && b.charAt(e) != '\n') e++; if (e < b.length()) e++; if (e > a) { b.setSpan(new ParaSpan(a, Math.round(q[0] * d), Math.round(q[3] * d)), a, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE); if (q[1] != 0 || q[2] != 0) b.setSpan(new android.text.style.LeadingMarginSpan.Standard(Math.round(q[2] * d), Math.round(q[1] * d)), a, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE); if ((int) q[4] != t.align) b.setSpan(new android.text.style.AlignmentSpan.Standard(align((int) q[4])), a, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE); } a = e; } return b; }
+        if (t.lineHeight > 0 && b.length() > 0) b.setSpan(new LineSpan(Math.round(t.lineHeight * d)), 0, b.length(), Spanned.SPAN_INCLUSIVE_INCLUSIVE); if (t.indent != 0 && b.length() > 0) b.setSpan(new android.text.style.LeadingMarginSpan.Standard(Math.round(t.indent * d), 0), 0, b.length(), Spanned.SPAN_INCLUSIVE_INCLUSIVE); return b;
     }
+    /** Texto pintado como su sombra i: cada tramo con el color y el desenfoque de esa sombra. */
+    CharSequence shadowLayer(Data.Text t, int i) { SpannableStringBuilder b = new SpannableStringBuilder(spans(t)); int a = 0; for (Data.Run r : t.runs) { int e = a + r.text.length(); Data.Shadow h = i < r.shadow.length ? r.shadow[i] : null; if (e > a) b.setSpan(new android.text.style.CharacterStyle() { @Override public void updateDrawState(TextPaint p) { p.setColor(h == null ? 0 : color(h.color)); p.bgColor = 0; p.clearShadowLayer(); float q = h == null ? 0 : radius(h.blur * d / 2); p.setMaskFilter(q > 0 ? new android.graphics.BlurMaskFilter(q, android.graphics.BlurMaskFilter.Blur.NORMAL) : null); } }, a, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE); a = e; } return b; }
     TextPaint paint() { TextPaint p = new TextPaint(Paint.ANTI_ALIAS_FLAG); p.density = d; return p; }
     static Layout.Alignment align(int a) { return a == 3 ? Layout.Alignment.ALIGN_CENTER : a == 2 || a == 5 ? Layout.Alignment.ALIGN_OPPOSITE : Layout.Alignment.ALIGN_NORMAL; }
     /** Con line-height: normal, la línea crece con las fuentes de respaldo (símbolos, emoji); con un valor fijo solo cuenta la fuente principal, como en CSS. Al medir y al dibujar debe ser igual. */
@@ -98,7 +105,7 @@ final class Styler {
     byte[] measure(float maxW, Data.Text t) {
         CharSequence s = spans(t); Data.Writer o = new Data.Writer(); float w;
         if (maxW == 0 && t.wrap) { w = 0; int a = 0; for (int i = 0; i <= s.length(); i++) { char c = i < s.length() ? s.charAt(i) : ' '; boolean cjk = c >= 0x2E80 && c <= 0x9FFF; if (c != ' ' && c != '\n' && c != '\uFFFC' && !cjk && i < s.length()) continue; if (i > a) w = Math.max(w, Layout.getDesiredWidth(s, a, i, paint())); if (cjk) w = Math.max(w, Layout.getDesiredWidth(s, i, i + 1, paint())); a = i + 1; } for (float[] q : t.att) w = Math.max(w, q[0] * d); o.f((float) Math.ceil(w) / d).f(0).f(0).f(0); for (float[] ignored : t.att) o.f(0).f(0).f(0).f(0); return o.done(); }
-        boolean inf = maxW < 0 || (!t.wrap && !t.ellipsis); int width = inf ? (int) natural(s) : Math.round(maxW * d); StaticLayout l = layout(s, t, width); w = 0; for (int i = 0; i < l.getLineCount(); i++) w = Math.max(w, l.getLineWidth(i)); int n = l.getLineCount();
+        boolean inf = maxW < 0 || (!t.wrap && !t.ellipsis); int width = inf ? (int) natural(s) + px(Math.max(0, t.indent)) : Math.round(maxW * d); StaticLayout l = layout(s, t, width); w = 0; for (int i = 0; i < l.getLineCount(); i++) w = Math.max(w, l.getLineWidth(i)); int n = l.getLineCount();
         o.f((inf ? width : (float) Math.ceil(w)) / d).f(l.getHeight() / d).f(n > 0 ? l.getLineBaseline(0) / d : 0).f(n > 0 ? l.getLineBaseline(n - 1) / d : 0);
         float[][] pos = new float[t.att.length][]; int c = 0; for (Data.Run r : t.runs) { if (r.attachment >= 0) { int ln = l.getLineForOffset(c); float[] q = t.att[r.attachment]; pos[r.attachment] = new float[]{l.getPrimaryHorizontal(c) / d, l.getLineBaseline(ln) / d - q[2], q[0], q[1]}; } c += r.text.length(); } for (float[] q : pos) for (int k = 0; k < 4; k++) o.f(q == null ? 0 : q[k]); return o.done();
     }

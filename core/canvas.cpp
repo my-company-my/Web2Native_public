@@ -15,6 +15,7 @@ std::string encodePng(int w, int h, const uint8_t* px) {
 }
 std::shared_ptr<Surface2D> CanvasHost::surface(uint32_t id) { auto i = objs_.find(id); if (i == objs_.end()) return nullptr; ensure(i->second); return i->second.s; }
 std::vector<uint32_t> CanvasHost::takeDirty() { std::vector<uint32_t> r(dirty_.begin(), dirty_.end()); dirty_.clear(); return r; }
+bool CanvasHost::frame(uint32_t id, int w, int h, const uint8_t* px) { auto& o = objs_[id]; if (!o.s || o.w != w || o.h != h) { o.w = w; o.h = h; o.s = nullptr; } if (!ensure(o)) return false; o.s->write(0, 0, w, h, px); mark(id); return true; }
 uint32_t CanvasHost::adopt(std::shared_ptr<Surface2D> s) { uint32_t id = next_++; auto& o = objs_[id]; o.s = s; o.w = s->w; o.h = s->h; return id; }
 Surface2D* CanvasHost::ensure(Obj& o) { if (!o.s && o.w > 0 && o.h > 0 && make) { o.s = make(o.w, o.h); if (!o.s && warn) warn("esta plataforma no pudo crear una superficie de canvas"); } return o.s.get(); }
 static bool parseFont(const std::string& s, Font2& f) { std::vector<std::pair<int, Tokens>> ex; Tokens t = tokenizeCss(s); if (!expandShorthand("font", t, ex) || ex.empty()) return false; Env e; Style par, st; par.fontSize = 10; st.fontSize = 10; ParseCtx c{&e, &par}; for (int ph = 0; ph < 2; ph++) for (auto& x : ex) if (props()[x.first].phase == ph && !props()[x.first].parse(st, x.second, c)) return false; f.family = st.fontFamily; f.size = st.fontSize; f.weight = st.fontWeight; f.italic = st.italic; return true; }

@@ -1,6 +1,6 @@
 # Web2Native: HTML + CSS + JS -> interfaz nativa.
 cmake_minimum_required(VERSION 3.20)
-project(Web2Native VERSION 1.1.0 LANGUAGES C CXX)
+project(Web2Native VERSION 1.2.0 LANGUAGES C CXX)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -37,7 +37,8 @@ if(W2N_AOT_DIR)
 endif()
 
 # --- terceros
-add_library(w2n_third STATIC third_party/lexbor/lexbor_bridge.c third_party/quickjs/quickjs.c third_party/quickjs/libregexp.c third_party/quickjs/libunicode.c third_party/quickjs/dtoa.c)
+add_library(w2n_third STATIC third_party/lexbor/lexbor_bridge.c third_party/quickjs/quickjs.c third_party/quickjs/libregexp.c third_party/quickjs/libunicode.c third_party/quickjs/dtoa.c third_party/sqlite/sqlite3.c)
+set_source_files_properties(third_party/sqlite/sqlite3.c PROPERTIES COMPILE_DEFINITIONS "SQLITE_THREADSAFE=2;SQLITE_DEFAULT_MEMSTATUS=0;SQLITE_OMIT_LOAD_EXTENSION;SQLITE_OMIT_DEPRECATED;SQLITE_OMIT_SHARED_CACHE;SQLITE_DQS=0;SQLITE_LIKE_DOESNT_MATCH_BLOBS;SQLITE_MAX_EXPR_DEPTH=0")
 target_compile_definitions(w2n_third PRIVATE _GNU_SOURCE W2N_AOT)
 if(W2N_JS_AOT_ONLY)
   target_compile_definitions(w2n_third PRIVATE QJS_DISABLE_PARSER)
@@ -67,7 +68,7 @@ endif()
 
 # --- runtime.js incrustado
 set(RT_OUT "")
-foreach(J "common|kCommonJs" "runtime|kRuntimeJs" "media|kMediaJs")
+foreach(J "common|kCommonJs" "runtime|kRuntimeJs" "media|kMediaJs" "system|kSystemJs" "player|kPlayerJs" "edit|kEditJs")
   string(REPLACE "|" ";" J ${J})
   list(GET J 0 F)
   list(GET J 1 V)
@@ -79,7 +80,7 @@ endforeach()
 
 # --- núcleo
 add_library(w2n_core STATIC core/style.cpp core/dom.cpp core/css.cpp core/layout_build.cpp core/layout.cpp core/engine.cpp core/host.cpp core/pack.cpp core/headless.cpp core/app.cpp
-  core/surface.cpp core/canvas.cpp core/webgl.cpp core/webhost.cpp core/audio.cpp core/audio_out.cpp core/host_media.cpp core/surface_cairo.cpp core/gl_egl.cpp
+  core/surface.cpp core/canvas.cpp core/webgl.cpp core/webhost.cpp core/system.cpp core/store.cpp core/audio.cpp core/audio_out.cpp core/host_media.cpp core/frames.cpp core/edit.cpp core/surface_cairo.cpp core/gl_egl.cpp
   js/engine_quickjs.cpp js/engine_jsc.cpp js/engine_v8.cpp js/js_select.cpp ${RT_OUT})
 target_include_directories(w2n_core PUBLIC core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(w2n_core PUBLIC w2n_third)

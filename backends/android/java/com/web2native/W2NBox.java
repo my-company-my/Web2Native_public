@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Matrix;
@@ -11,6 +12,7 @@ import android.graphics.RectF;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.Layout;
+import android.text.Spannable;
 import android.text.Spanned;
 import android.text.TextWatcher;
 import android.util.TypedValue;
@@ -45,7 +47,7 @@ import com.google.android.material.textfield.TextInputLayout;
 /** Una caja del layout. Contiene su decoración, sus hijos y, si corresponde, un widget de Material. */
 @SuppressLint("ViewConstructor")
 final class W2NBox extends ViewGroup {
-    static final int CONTAINER = 0, SCROLL = 1, TEXT = 2, IMAGE = 3, BUTTON = 4, FIELD = 5, AREA = 6, CHECK = 7, RADIO = 8, SWITCH = 9, SELECT = 10, SLIDER = 11, PROGRESS = 12, TABLE = 13, CANVAS = 14;
+    static final int CONTAINER = 0, SCROLL = 1, TEXT = 2, IMAGE = 3, BUTTON = 4, FIELD = 5, AREA = 6, CHECK = 7, RADIO = 8, SWITCH = 9, SELECT = 10, SLIDER = 11, PROGRESS = 12, TABLE = 13, CANVAS = 14, VIDEO = 15, EDITOR = 16;
     final W2NHost host; final Styler st; final int vid, kind; Data.Style style = new Data.Style(); Data.Control ctl; Data.Table table; Data.Text text; float x, y, w, h; final float[] inset = new float[4];
     View inner; Content content; boolean quiet; float cw, ch;
 
@@ -60,8 +62,9 @@ final class W2NBox extends ViewGroup {
     W2NBox(W2NHost h, int id, int kind) {
         super(h.getContext()); host = h; st = h.st; vid = id; this.kind = kind; setWillNotDraw(false); setClipChildren(false); setClipToPadding(false); Context c = getContext();
         if (kind == SCROLL) { NestedScrollView v = new NestedScrollView(c); HorizontalScrollView q = new HorizontalScrollView(c) { @Override public boolean onInterceptTouchEvent(MotionEvent e) { return style.scrollX && super.onInterceptTouchEvent(e); } @Override public boolean onTouchEvent(MotionEvent e) { return style.scrollX && super.onTouchEvent(e); } }; content = new Content(this); q.addView(content); q.setHorizontalScrollBarEnabled(false); v.addView(q, new LayoutParams(-1, -2)); View.OnScrollChangeListener l = (a, x1, y1, x0, y0) -> scrolled(); v.setOnScrollChangeListener((NestedScrollView.OnScrollChangeListener) (a, x1, y1, x0, y0) -> l.onScrollChange(a, x1, y1, x0, y0)); q.setOnScrollChangeListener(l); inner = v; addView(v); }
-        else if (kind == TEXT) { AppCompatTextView t = new AppCompatTextView(c); t.setIncludeFontPadding(false); t.setPadding(0, 0, 0, 0); t.setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE); t.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE); inner = t; addView(t); }
+        else if (kind == TEXT) { AppCompatTextView t = new AppCompatTextView(c) { @Override protected void onSelectionChanged(int a, int b) { super.onSelectionChanged(a, b); if (text != null && text.selectable) selected(this, a, b); } }; t.setIncludeFontPadding(false); t.setPadding(0, 0, 0, 0); t.setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE); t.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE); inner = t; addView(t); }
         else if (kind == IMAGE) { inner = new ImageView(c); addView(inner); }
+        else if (kind == EDITOR) { inner = new Editor(this); addView(inner); }
     }
     ViewGroup kids() { return kind == SCROLL ? content : this; }
 
@@ -78,8 +81,8 @@ final class W2NBox extends ViewGroup {
     private static int ex(int v) { return MeasureSpec.makeMeasureSpec(Math.max(0, v), MeasureSpec.EXACTLY); }
     int[] innerRect() {  // izquierda, arriba, ancho, alto
         int W = pw(), H = ph(); float[] b = style.border; if (kind == SCROLL) return new int[]{st.px(b[3]), st.px(b[0]), W - st.px(b[3]) - st.px(b[1]), H - st.px(b[0]) - st.px(b[2])};
-        if (kind == TEXT) { boolean free = text != null && !text.wrap && !text.ellipsis && (text.align == 0 || text.align == 1); int o = inner.getPaddingTop(); return new int[]{0, -o, free ? Math.max(st.px(w), (int) st.natural(((TextView) inner).getText()) + 1) : st.px(w), H + 2 * o}; }
-        if (kind == IMAGE || kind == CANVAS || (ctl != null && !ctl.natural && kind != BUTTON)) return new int[]{st.px(inset[3]), st.px(inset[0]), W - st.px(inset[1]) - st.px(inset[3]), H - st.px(inset[0]) - st.px(inset[2])}; return new int[]{0, 0, W, H};
+        if (kind == TEXT || kind == EDITOR) { boolean free = text != null && !text.wrap && !text.ellipsis && (text.align == 0 || text.align == 1); int o = inner.getPaddingTop(); return new int[]{0, -o, free ? Math.max(st.px(w), (int) st.natural(((TextView) inner).getText()) + st.px(Math.max(0, text.indent)) + 1) : st.px(w), H + 2 * o}; }
+        if (kind == IMAGE || kind == CANVAS || kind == VIDEO || (ctl != null && !ctl.natural && kind != BUTTON)) return new int[]{st.px(inset[3]), st.px(inset[0]), W - st.px(inset[1]) - st.px(inset[3]), H - st.px(inset[0]) - st.px(inset[2])}; return new int[]{0, 0, W, H};
     }
     void measureSelf() { measure(ex(pw()), ex(ph())); }
     @Override protected void onMeasure(int a, int b) { setMeasuredDimension(pw(), ph()); if (inner != null) { int[] r = innerRect(); inner.measure(ex(r[2]), ex(r[3])); } for (int i = 0; i < getChildCount(); i++) if (getChildAt(i) instanceof W2NBox) ((W2NBox) getChildAt(i)).measureSelf(); }
@@ -97,19 +100,23 @@ final class W2NBox extends ViewGroup {
     }
     void setFrame(Data.Reader r) { int ow = rw(), oh = rh(), tw = st.px(w), th = st.px(h); float[] oi = inset.clone(); x = r.f(); y = r.f(); w = r.f(); h = r.f(); for (int i = 0; i < 4; i++) inset[i] = r.f(); if (moveOnly(ow, oh, tw, th, oi)) return; fitSlider(); applyTransform(); requestLayout(); if (getParent() != null) ((View) getParent()).requestLayout(); invalidate(); }
     void setStyle(Data.Style s) {
-        boolean same = style.clip == s.clip && java.util.Arrays.equals(style.border, s.border); style = s; setAlpha(s.opacity); setVisibility(s.visible ? VISIBLE : INVISIBLE); applyTransform(); if (kind == IMAGE) { ImageView.ScaleType[] f = {ImageView.ScaleType.FIT_XY, ImageView.ScaleType.FIT_CENTER, ImageView.ScaleType.CENTER_CROP, ImageView.ScaleType.CENTER, ImageView.ScaleType.CENTER_INSIDE}; ((ImageView) inner).setScaleType(f[s.fit]); }
-        View a = inner != null && kind != SCROLL ? inner : this; if (!s.label.isEmpty()) { a.setContentDescription(s.label); } if (s.role.equals("heading")) ViewCompat.setAccessibilityHeading(this, true); if (!same) requestLayout(); invalidate();  // el color o la opacidad no cambian la medida
+        boolean same = style.clip == s.clip && java.util.Arrays.equals(style.border, s.border); style = s; setAlpha(s.opacity); setVisibility(s.visible ? VISIBLE : INVISIBLE); applyTransform(); if (kind == IMAGE) { ImageView.ScaleType[] f = {ImageView.ScaleType.FIT_XY, ImageView.ScaleType.FIT_CENTER, ImageView.ScaleType.CENTER_CROP, ImageView.ScaleType.CENTER, ImageView.ScaleType.CENTER_INSIDE}; ((ImageView) inner).setScaleType(f[s.fit]); } if (kind == VIDEO && inner != null && ((Media.Screen) inner).fit != s.fit) { ((Media.Screen) inner).fit = s.fit; ((Media.Screen) inner).place(); }
+        View a = inner != null && kind != SCROLL ? inner : this; if (!s.label.isEmpty()) { a.setContentDescription(s.label); } if (s.role.equals("heading")) ViewCompat.setAccessibilityHeading(this, true); Effects.set(this); host.backdrop(this, s.backdrop.length > 0); if (!same) requestLayout(); invalidate();
     }
+    Bitmap back; int backPad;
     /** El núcleo entrega una matriz respecto al centro. Las de traslación, escala y rotación usan las propiedades de View. */
     private Matrix free;
     private void applyTransform() { float[] m = style.m; setPivotX(rw() / 2f); setPivotY(rh() / 2f); setTranslationX(m[4] * st.d); setTranslationY(m[5] * st.d); double sx = Math.hypot(m[0], m[1]), rot = Math.atan2(m[1], m[0]), sy = Math.hypot(m[2], m[3]); boolean rigid = Math.abs(m[0] * m[2] + m[1] * m[3]) < 1e-4; if (m[0] * m[3] - m[1] * m[2] < 0) sy = -sy; free = null; if (rigid) { setScaleX((float) sx); setScaleY((float) sy); setRotation((float) Math.toDegrees(rot)); } else { setScaleX(1); setScaleY(1); setRotation(0); free = new Matrix(); free.setValues(new float[]{m[0], m[2], 0, m[1], m[3], 0, 0, 0, 1}); free.preTranslate(-pw() / 2f, -ph() / 2f); free.postTranslate(pw() / 2f, ph() / 2f); } }
 
     // ================================================================ dibujo
-    @Override public void draw(Canvas c) { if (free == null && style.poly.length < 6) { super.draw(c); return; } c.save(); if (free != null) c.concat(free); if (style.poly.length >= 6) { float[] q = style.poly; android.graphics.Path k = new android.graphics.Path(); k.moveTo(q[0] * st.d, q[1] * st.d); for (int i = 2; i + 1 < q.length; i += 2) k.lineTo(q[i] * st.d, q[i + 1] * st.d); k.close(); c.clipPath(k); } super.draw(c); c.restore(); }
-    @Override protected void onDraw(Canvas c) { st.draw(c, style, new RectF(0, 0, rw(), rh())); if (bmp != null) { int[] r = innerRect(); pic.setFilterBitmap(!style.pixelated); c.drawBitmap(bmp, null, new RectF(r[0], r[1], r[0] + r[2], r[1] + r[3]), pic); } }
+    @Override public void draw(Canvas c) { if (Effects.reached) return; if (Effects.stop == this) { Effects.reached = true; return; } if (Effects.byHand(this, c)) Effects.draw(this, c, this::draw0); else draw0(c); }
+    private void draw0(Canvas c) { if (free == null && style.poly.length < 6) { super.draw(c); return; } c.save(); if (free != null) c.concat(free); if (style.poly.length >= 6) { float[] q = style.poly; android.graphics.Path k = new android.graphics.Path(); k.moveTo(q[0] * st.d, q[1] * st.d); for (int i = 2; i + 1 < q.length; i += 2) k.lineTo(q[i] * st.d, q[i + 1] * st.d); k.close(); c.clipPath(k); } super.draw(c); c.restore(); }
+    @Override protected void onDraw(Canvas c) { if (back != null && style.backdrop.length > 0) { c.save(); float[] rr = style.radius; c.clipPath(st.rounded(new RectF(0, 0, getWidth(), getHeight()), rr, 0)); pic.setFilterBitmap(true); c.drawBitmap(back, null, new RectF(-backPad, -backPad, getWidth() + backPad, getHeight() + backPad), pic); c.restore(); } st.draw(c, style, new RectF(0, 0, rw(), rh())); if (bmp != null) { int[] r = innerRect(); pic.setFilterBitmap(!style.pixelated); c.drawBitmap(bmp, null, new RectF(r[0], r[1], r[0] + r[2], r[1] + r[3]), pic); } shadows(c); }
 
     // ================================================================ canvas: un Bitmap (2D, SVG, fondos) o un TextureView (WebGL)
     android.graphics.Bitmap bmp; private final android.graphics.Paint pic = new android.graphics.Paint(); private android.view.TextureView tv; private int gw, gh;
+    Styler st() { return st; }
+    void setMedia(Media.Screen s) { if (inner == s) return; if (inner != null) removeView(inner); inner = s; if (s != null) { if (style != null) s.fit = style.fit; addView(s); } requestLayout(); }
     void setBitmap(android.graphics.Bitmap b) { bmp = b; invalidate(); }
     void glView(int w, int h, boolean opaque) {
         gw = w; gh = h; if (tv != null) { tv.setOpaque(opaque); if (tv.getSurfaceTexture() != null) tv.getSurfaceTexture().setDefaultBufferSize(w, h); return; } if (android.os.Build.FINGERPRINT.startsWith("robolectric")) return; tv = new android.view.TextureView(getContext()); tv.setOpaque(opaque); inner = tv;
@@ -120,7 +127,26 @@ final class W2NBox extends ViewGroup {
     }
     @Override protected void dispatchDraw(Canvas c) { if (!style.clip) { super.dispatchDraw(c); return; } float[] b = style.border; float d = st.d; RectF in = new RectF(b[3] * d, b[0] * d, getWidth() - b[1] * d, getHeight() - b[2] * d); float[] r = new float[4]; for (int i = 0; i < 4; i++) r[i] = style.radius[i] - b[0]; c.save(); c.clipPath(st.rounded(in, r, 0)); super.dispatchDraw(c); c.restore(); }
 
-    void setText(Data.Text t) { text = t; TextView v = (TextView) inner; v.setTextIsSelectable(t.selectable); v.setFallbackLineSpacing(Styler.fallbacks(t)); int o = st.overflow(t); v.setPadding(0, o, 0, o); v.setGravity(t.align == 3 ? Gravity.CENTER_HORIZONTAL : t.align == 2 || t.align == 5 ? Gravity.END : Gravity.START); if (t.ellipsis && !t.wrap) { v.setMaxLines(1); v.setEllipsize(android.text.TextUtils.TruncateAt.END); } else { v.setMaxLines(Integer.MAX_VALUE); v.setEllipsize(null); } v.setText(st.spans(t), TextView.BufferType.SPANNABLE); requestLayout(); }
+    /** Texto de un contenteditable. La persona cambia este texto y el núcleo repite el cambio en el DOM. */
+    @SuppressLint("ViewConstructor") static final class Editor extends AppCompatEditText {
+        final W2NBox box; boolean quiet; int a = -1, b = -1; private Object[] own = {};
+        Editor(W2NBox x) { super(x.getContext()); box = x; setBackground(null); setPadding(0, 0, 0, 0); setMinWidth(0); setMinHeight(0); setMinimumWidth(0); setMinimumHeight(0); setIncludeFontPadding(false); setGravity(Gravity.TOP | Gravity.START); setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT); setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE); setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
+            addTextChangedListener(new TextWatcher() { private int s, n; private String in; @Override public void beforeTextChanged(CharSequence q, int i, int k, int m) {} @Override public void onTextChanged(CharSequence q, int i, int k, int m) { if (quiet) return; s = i; n = k; in = q.subSequence(i, i + m).toString(); } @Override public void afterTextChanged(Editable e) { if (quiet || in == null) return; String t = in; in = null; a = b = -1; box.host.edit(box.vid, s, n, t); } });
+            setOnFocusChangeListener((v, f) -> { if (!box.quiet) box.host.action(box.vid, f ? W2NHost.A_FOCUS : W2NHost.A_BLUR, "", 0); }); }
+        @Override protected void onSelectionChanged(int s, int e) { super.onSelectionChanged(s, e); if (box == null || quiet || box.host == null || (s == a && e == b) || box.host.editing) return; a = s; b = e; box.host.later(() -> { if (!quiet && getSelectionStart() == s && getSelectionEnd() == e) box.host.select(box.vid, Math.min(s, e), Math.max(s, e)); }); }
+        /** El mismo texto conserva el cursor y la palabra que el teclado compone: solo cambian los atributos. */
+        void put(Data.Text t) { quiet = true; Spannable n = box.st.spans(t); Editable e = getText(); if (e.length() == n.length() && plain(e).equals(plain(n))) { for (Object o : own) e.removeSpan(o); for (int i = 0; i < n.length(); i++) if (n.charAt(i) != e.charAt(i)) { int x = getSelectionStart(), y = getSelectionEnd(); e.replace(i, i + 1, String.valueOf(n.charAt(i))); setSelection(x, y); } } else { int at = Math.max(0, getSelectionStart()); setText(n.toString()); e = getText(); setSelection(Math.min(at, e.length())); }
+            own = n.getSpans(0, n.length(), Object.class); for (Object o : own) e.setSpan(o, n.getSpanStart(o), n.getSpanEnd(o), n.getSpanFlags(o));
+            if (t.runs.length > 0) { Data.Run r = t.runs[0]; setTypeface(box.st.typeface(r.family, r.weight, r.italic)); setTextSize(TypedValue.COMPLEX_UNIT_PX, r.size * box.st.d); setTextColor(box.st.color(r.color)); } setHint(t.hint.isEmpty() ? null : t.hint); if (!t.hintColor.empty()) setHintTextColor(box.st.color(t.hintColor)); setGravity(Gravity.TOP | (t.align == 3 ? Gravity.CENTER_HORIZONTAL : t.align == 2 || t.align == 5 ? Gravity.END : Gravity.START)); quiet = false; }
+        static String plain(CharSequence s) { return s.toString().replace('\u00a0', ' '); }
+    }
+    /** Avisa al núcleo cuando la persona cambia la selección. Espera al final del cambio para enviar un solo aviso. */
+    static void selected(TextView v, int a, int b) { android.view.ViewParent p = v.getParent(); while (p != null && !(p instanceof W2NBox)) p = p.getParent(); if (p == null) return; W2NBox x = (W2NBox) p; if (x.quiet || a < 0) return; x.host.later(() -> { if (v.getSelectionStart() == a && v.getSelectionEnd() == b) x.host.select(x.vid, Math.min(a, b), Math.max(a, b)); }); }
+    /** Selección de un texto, un campo o un editor, pedida por el núcleo. */
+    void setSelection(int a, int b) { View v = inner instanceof TextInputLayout ? edit(inner) : inner; if (!(v instanceof TextView)) return; TextView t = (TextView) v; if (!(t.getText() instanceof Spannable)) return; int n = t.length(); a = Math.max(0, Math.min(a, n)); b = Math.max(a, Math.min(b, n)); if (t.getSelectionStart() == a && t.getSelectionEnd() == b) return; if (t instanceof Editor) { ((Editor) t).a = a; ((Editor) t).b = b; } if (kind == TEXT && a == b) android.text.Selection.removeSelection((Spannable) t.getText()); else android.text.Selection.setSelection((Spannable) t.getText(), a, b); }
+    void setText(Data.Text t) { text = t; if (kind == EDITOR) { ((Editor) inner).put(t); requestLayout(); return; } TextView v = (TextView) inner; v.setTextIsSelectable(t.selectable); v.setFallbackLineSpacing(Styler.fallbacks(t)); int o = st.overflow(t); v.setPadding(0, o, 0, o); v.setGravity(t.align == 3 ? Gravity.CENTER_HORIZONTAL : t.align == 2 || t.align == 5 ? Gravity.END : Gravity.START); if (t.ellipsis && !t.wrap) { v.setMaxLines(1); v.setEllipsize(android.text.TextUtils.TruncateAt.END); } else { v.setMaxLines(Integer.MAX_VALUE); v.setEllipsize(null); } v.setText(st.spans(t), TextView.BufferType.SPANNABLE); if (!t.sel.empty()) v.setHighlightColor(st.color(t.sel)); many = null; for (Data.Run r : t.runs) if (r.shadow.length > 1) many = new java.util.ArrayList<>(); if (many != null) { int n = 0; for (Data.Run r : t.runs) n = Math.max(n, r.shadow.length); for (int i = n - 1; i >= 0; i--) many.add(st.shadowLayer(t, i)); } requestLayout(); }
+    private java.util.List<CharSequence> many;  // varias sombras: una capa de texto por sombra, de atrás hacia delante
+    void shadows(Canvas c) { if (many == null) return; int[] q = innerRect(); c.save(); c.translate(q[0], q[1]); for (int k = 0; k < many.size(); k++) { int i = many.size() - 1 - k; Data.Shadow h = null; for (Data.Run r : text.runs) if (h == null && i < r.shadow.length) h = r.shadow[i]; c.save(); c.translate(h.x * st.d, h.y * st.d); st.layout(many.get(k), text, q[2]).draw(c); c.restore(); } c.restore(); }
     int hitText(float px, float py) { TextView v = (TextView) inner; Layout l = v.getLayout(); if (l == null) return -1; int X = st.px(px), Y = st.px(py); if (Y < 0 || Y >= l.getHeight()) return -1; int ln = l.getLineForVertical(Y); if (X < l.getLineLeft(ln) || X > l.getLineRight(ln)) return -1; int o = l.getOffsetForHorizontal(ln, X); if (o > 0 && l.getPrimaryHorizontal(o) > X) o--; Styler.RunSpan[] s = ((Spanned) v.getText()).getSpans(o, o, Styler.RunSpan.class); for (Styler.RunSpan q : s) if (((Spanned) v.getText()).getSpanEnd(q) > o) return q.index; return s.length > 0 ? s[s.length - 1].index : -1; }
     void setImage(byte[] b) { ((ImageView) inner).setImageBitmap(b.length == 0 ? null : BitmapFactory.decodeByteArray(b, 0, b.length)); }
 
@@ -135,7 +161,7 @@ final class W2NBox extends ViewGroup {
         if (themed(s.kind)) c = theme(c, s.dark);
         switch (s.kind) {
             case BUTTON: return s.natural ? new MaterialButton(c) : new AppCompatButton(c);
-            case FIELD: case AREA: { if (!s.natural) return new AppCompatEditText(c); TextInputLayout l = new TextInputLayout(c, null, com.google.android.material.R.attr.textInputOutlinedStyle); l.addView(new TextInputEditText(l.getContext()), new android.widget.LinearLayout.LayoutParams(-1, -1)); return l; }
+            case FIELD: case AREA: { if (!s.natural) return new AppCompatEditText(c) { @Override protected void onSelectionChanged(int a, int b) { super.onSelectionChanged(a, b); selected(this, a, b); } }; TextInputLayout l = new TextInputLayout(c, null, com.google.android.material.R.attr.textInputOutlinedStyle); l.addView(new TextInputEditText(l.getContext()) { @Override protected void onSelectionChanged(int a, int b) { super.onSelectionChanged(a, b); selected(this, a, b); } }, new android.widget.LinearLayout.LayoutParams(-1, -1)); return l; }
             case CHECK: return new MaterialCheckBox(c); case RADIO: return new MaterialRadioButton(c); case SWITCH: return new MaterialSwitch(c);
             case SELECT: if (!s.natural) { AppCompatTextView v = new AppCompatTextView(c); v.setSingleLine(true); v.setEllipsize(android.text.TextUtils.TruncateAt.END); v.setGravity(Gravity.CENTER_VERTICAL); v.setClickable(true); return v; }  // con fondo o borde del autor: texto y flecha, con el menú del sistema
                 { TextInputLayout l = new TextInputLayout(c, null, com.google.android.material.R.attr.textInputOutlinedExposedDropdownMenuStyle); MaterialAutoCompleteTextView a = new MaterialAutoCompleteTextView(l.getContext()); a.setInputType(InputType.TYPE_NULL); l.addView(a, new android.widget.LinearLayout.LayoutParams(-1, -2)); return l; }

@@ -2,6 +2,7 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <cstdint>
 #include <limits>
 #include <map>
@@ -120,6 +121,12 @@ using CustomProps = std::map<std::string, Tokens>;
 
 // ---------------------------------------------------------------- estilo calculado
 // Orden de lados: arriba, derecha, abajo, izquierda.
+// filter y backdrop-filter. Drop usa s; las demás, v (desenfoque en px, giro en grados, el resto como proporción).
+struct Filter { enum K : uint8_t { Blur, Brightness, Contrast, Gray, Hue, Invert, Opacity, Saturate, Sepia, Drop }; uint8_t k = Blur; float v = 0; Shadow s; bool operator==(const Filter&) const = default; };
+struct FilterStage { bool color = false; float m[20] = {}; float blur = 0; Shadow drop; };  // matriz de color 4×5 (valores 0–1), desenfoque o sombra
+std::vector<FilterStage> filterStages(const std::vector<Filter>& f);
+enum class MixBlend : uint8_t { Normal, Multiply, Screen, Overlay, Darken, Lighten, ColorDodge, ColorBurn, HardLight, SoftLight, Difference, Exclusion, Hue, Saturation, Color, Luminosity, PlusLighter };
+enum class Float : uint8_t { None, Left, Right }; enum class Clear : uint8_t { None, Left, Right, Both };
 struct Style {
     // --- heredadas
     Color color = Color::system(SysColor::CanvasText);
@@ -141,6 +148,7 @@ struct Style {
     bool borderCollapse = false;
     float borderSpacing[2] = {0, 0};
     std::shared_ptr<const std::map<std::string, std::string>> svg;  // fill, stroke… (heredadas): solo las usa el dibujo de SVG
+    std::vector<Shadow> textShadow; Length textIndent = Length::fixed(0);
     uint8_t textDecoration = 0;      // se propaga a los descendientes inline
     // --- no heredadas
     Display display = Display::Inline;
@@ -170,6 +178,8 @@ struct Style {
     std::optional<int> zIndex;
     Appearance appearance = Appearance::Auto;
     uint8_t authorLook = 0;          // el autor definió fondo (1), borde (2) relleno (4) o tamaño de letra (8): como en los navegadores, 1 y 2 quitan el aspecto nativo
+    std::vector<Filter> filter, backdropFilter; MixBlend blend = MixBlend::Normal; bool isolate = false, flowRoot = false; Float floating = Float::None; Clear clear = Clear::None;
+    uint8_t containerType = 0; std::vector<std::string> containerName;  // 1 inline-size, 2 size
     uint8_t touchAction = 0;         // 1: la página maneja los gestos (none), 2: solo desplazamiento vertical, 3: solo horizontal
     bool native() const { return appearance == Appearance::Auto && !(authorLook & 3); }
     ObjectFit objectFit = ObjectFit::Fill;
@@ -198,6 +208,7 @@ struct Style {
     float lineHeightPx() const { return lineHeightNumber ? lineHeight * fontSize : lineHeight; }  // 0 = normal
     void inheritFrom(const Style& p); bool sameInherited(const Style& o) const;  // sameInherited: un hijo hereda lo mismo de los dos
 
+    static bool same(const Style& a, const Style& b) { if (&a == &b) return true; bool eq = a.custom == b.custom; visit(a, [&](auto& f) { if (eq) eq = f == *reinterpret_cast<std::remove_reference_t<decltype(f)>*>(reinterpret_cast<const char*>(&b) + (reinterpret_cast<const char*>(&f) - reinterpret_cast<const char*>(&a))); }); return eq; }
     // Recorre todos los campos que se guardan en el binario .w2n. El orden es parte del formato.
     template <class S, class F> static void visit(S& s, F&& f) {
         f(s.color); f(s.fontFamily); f(s.fontSize); f(s.fontWeight); f(s.italic); f(s.lineHeight); f(s.lineHeightNumber);
@@ -211,7 +222,7 @@ struct Style {
         f(s.flexDirection); f(s.flexWrap); f(s.justifyContent); f(s.alignItems); f(s.alignContent); f(s.alignSelf); f(s.justifyItems);
         f(s.justifySelf); f(s.flexGrow); f(s.flexShrink); f(s.flexBasis); f(s.order); f(s.rowGap); f(s.columnGap); f(s.gridColumns); f(s.gridRows);
         f(s.gridAutoColumns); f(s.gridAutoRows); f(s.gridAreas); f(s.gridFlowColumn); f(s.gridDense); f(s.gridColumnStart); f(s.gridColumnEnd);
-        f(s.gridRowStart); f(s.gridRowEnd); f(s.content); f(s.hasContent); f(s.transition); f(s.animation); f(s.viewportDependent); f(s.svg); f(s.pixelated); f(s.clipPath); f(s.wordBreak); f(s.outlineWidth); f(s.outlineOffset); f(s.outlineOn); f(s.outlineColor); f(s.bgImage); f(s.bgSize); f(s.bgPos); f(s.bgRepeat); f(s.authorLook); f(s.touchAction);
+        f(s.gridRowStart); f(s.gridRowEnd); f(s.content); f(s.hasContent); f(s.transition); f(s.animation); f(s.viewportDependent); f(s.svg); f(s.pixelated); f(s.clipPath); f(s.wordBreak); f(s.outlineWidth); f(s.outlineOffset); f(s.outlineOn); f(s.outlineColor); f(s.bgImage); f(s.bgSize); f(s.bgPos); f(s.bgRepeat); f(s.authorLook); f(s.touchAction); f(s.textShadow); f(s.textIndent); f(s.filter); f(s.backdropFilter); f(s.blend); f(s.isolate); f(s.flowRoot); f(s.floating); f(s.clear); f(s.containerType); f(s.containerName);
     }
 };
 
@@ -240,6 +251,7 @@ struct ParseCtx {
     const Env* env;
     const Style* parent;
     float rootFontSize = 16;
+    float cw = -1, ch = -1;  // contenedor más cercano, para cqw y cqh
     bool viewport = false;  // sale en true si el valor usó unidades del viewport
 };
 const std::vector<PropDef>& props();
@@ -252,6 +264,7 @@ int shorthandId(std::string_view name);          // id >= 1000
 int shorthandCount();
 const char* propName(int id);
 
+extern thread_local const std::function<Color(const Color&)>* gMixColor;  // durante la cascada: valor real de un color del sistema o de currentcolor, para color-mix
 bool parseColor(const Token* t, size_t n, size_t& used, Color& out);
 bool parseColorString(std::string_view s, Color& out);
 }  // namespace w2n

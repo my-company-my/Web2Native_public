@@ -1,0 +1,35 @@
+<!doctype html><meta charset="utf-8"><title>Aparatos</title>
+<style>
+  main { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+  section { border: 1px solid color-mix(in srgb, CanvasText 20%, transparent); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+  h2 { margin: 0; } output { font-family: ui-monospace, monospace; min-height: 1.4em; white-space: pre-line; } video { width: 100%; height: 160px; border-radius: 8px; background: black; }
+  #nota { min-height: 90px; } #nota:empty::before { content: "Escribe una nota…"; color: GrayText; } .fila { display: flex; gap: 6px; flex-wrap: wrap; }
+</style>
+<main>
+  <section><h2>MIDI</h2><button id="midi">Escuchar</button><output id="midi-o">Sin eventos.</output></section>
+  <section><h2>Mando</h2><output id="mando">Conecta un mando y pulsa un botón.</output></section>
+  <section><h2>Micrófono</h2><button id="mic">Abrir</button><progress id="nivel" max="1" value="0"></progress></section>
+  <section><h2>Cámara</h2><video id="cam" autoplay muted playsinline></video><button id="camara">Abrir</button></section>
+  <section><h2>Nota</h2><div class="fila"><button data-c="bold">Negrita</button><button data-c="italic">Cursiva</button><button data-c="insertUnorderedList">Lista</button></div><div id="nota" contenteditable></div></section>
+  <section><h2>Red</h2><button id="red">Consultar GitHub</button><output id="red-o"></output></section>
+</main>
+<script>
+  const $ = id => document.getElementById(id), aviso = (o, e) => { o.textContent = e.message || e.name; };
+  $("midi").onclick = async () => {
+    try {
+      const m = await navigator.requestMIDIAccess(), oye = () => { for (const e of m.inputs.values()) e.onmidimessage = v => { $("midi-o").textContent = `${e.name}: ${[...v.data].map(x => x.toString(16).padStart(2, "0")).join(" ")}`; }; };
+      m.onstatechange = oye; oye(); $("midi-o").textContent = `${m.inputs.size} entradas, ${m.outputs.size} salidas`;
+    } catch (e) { aviso($("midi-o"), e); }
+  };
+  addEventListener("gamepadconnected", () => { const f = () => { const g = navigator.getGamepads().find(Boolean); if (g) $("mando").textContent = `${g.id}\nejes ${g.axes.map(x => x.toFixed(2)).join(" ")}\nbotones ${g.buttons.flatMap((b, i) => b.pressed ? [i] : []).join(" ")}`; requestAnimationFrame(f); }; f(); });
+  $("mic").onclick = async () => {
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ audio: true }), a = new AudioContext(), n = a.createAnalyser(), d = new Float32Array(n.fftSize); a.createMediaStreamSource(s).connect(n);
+      const f = () => { n.getFloatTimeDomainData(d); $("nivel").value = Math.min(1, Math.sqrt(d.reduce((p, x) => p + x * x, 0) / d.length) * 4); requestAnimationFrame(f); }; f();
+    } catch (e) { new Notification("Micrófono", { body: e.message }); }
+  };
+  $("camara").onclick = async () => { try { $("cam").srcObject = await navigator.mediaDevices.getUserMedia({ video: true }); } catch (e) { $("camara").textContent = e.name; } };
+  for (const b of document.querySelectorAll("[data-c]")) b.onclick = () => document.execCommand(b.dataset.c);
+  $("nota").innerHTML = localStorage.nota ?? ""; $("nota").oninput = () => { localStorage.nota = $("nota").innerHTML; };
+  $("red").onclick = async () => { try { const r = await fetch("https://api.github.com/zen"); $("red-o").textContent = `${r.status}: ${await r.text()}`; } catch (e) { aviso($("red-o"), e); } };
+</script>

@@ -1,6 +1,8 @@
 // Web2Native — adaptador de QuickJS (motor predeterminado en todas las plataformas).
 #include <cstring>
 #include <deque>
+#include <mutex>
+#include <unordered_map>
 #include "../core/js.h"
 #include "../core/webhost.h"
 extern "C" {
@@ -35,6 +37,21 @@ static size_t stackSize() {
     size_t free = sp - low; return free > most + margin ? most : free > 2 * margin ? free - margin : free / 2;
 }
 std::string aotKey(char kind, const std::string& text) { std::string t = kind + text, d = sha256((const uint8_t*)t.data(), t.size()), r; for (int i = 0; i < 16; i++) { char h[3]; snprintf(h, 3, "%02x", (unsigned char)d[i]); r += h; } return r; }
+static std::mutex gCodeLock; static std::unordered_map<std::string, JsCode> gCode; static std::unordered_map<std::string, int> gSeen;
+static uint64_t fnv(const void* p, size_t n, uint64_t h = 14695981039346656037ull) { auto* b = (const uint8_t*)p; for (; n >= 8; n -= 8, b += 8) { uint64_t v; memcpy(&v, b, 8); h = (h ^ v) * 1099511628211ull; h ^= h >> 29; } while (n--) h = (h ^ *b++) * 1099511628211ull; return h; }
+std::string codeKey(std::string_view src, const std::string& file, bool module) { static const std::string v = std::string("w2n1/") + JS_GetVersion(); uint64_t h = fnv(src.data(), src.size(), fnv(file.data(), file.size(), fnv(v.data(), v.size()))); char b[40]; snprintf(b, sizeof b, "%016llx%c%zx", (unsigned long long)h, module ? 'm' : 's', src.size()); return b; }
+void codeAdd(const std::string& k, JsCode c) { std::lock_guard<std::mutex> g(gCodeLock); if (gCode.size() < 4096) gCode[k] = std::move(c); }
+// Los primeros 8 bytes comprueban que los datos llegaron completos: JS_ReadObject no revisa su entrada.
+static bool codeFind(const std::string& k, JsCode& c) { { std::lock_guard<std::mutex> g(gCodeLock); auto it = gCode.find(k); if (it == gCode.end()) return false; c = it->second; } uint64_t h; if (c.size < 9) return false; memcpy(&h, c.data, 8); c.data += 8; c.size -= 8; return h == fnv(c.data, c.size); }
+static std::string codeOf(JSContext* ctx, JSValueConst v) { size_t n = 0; uint8_t* p = JS_WriteObject(ctx, &n, v, JS_WRITE_OBJ_BYTECODE); if (!p) { JS_FreeValue(ctx, JS_GetException(ctx)); return ""; } uint64_t h = fnv(p, n); std::string o((char*)&h, 8); o.append((char*)p, n); js_free(ctx, p); return o; }
+// Función o módulo sin ejecutar: compilado de antes si existe, o a partir del texto.
+static JSValue loadCode(JSContext* ctx, const std::string& src, const char* file, bool module) {
+    std::string key; JsCode c; if (src.size() > 1500) { key = codeKey(src, file, module); if (codeFind(key, c)) { JS_SetReadSource(ctx, src.data(), src.size()); JSValue v = JS_ReadObject(ctx, c.data, c.size, JS_READ_OBJ_BYTECODE); JS_SetReadSource(ctx, nullptr, 0); if (!JS_IsException(v)) return v; JS_FreeValue(ctx, JS_GetException(ctx)); } }
+    JSValue v = JS_Eval(ctx, src.c_str(), src.size(), file, (module ? JS_EVAL_TYPE_MODULE : JS_EVAL_TYPE_GLOBAL) | JS_EVAL_FLAG_COMPILE_ONLY);
+    if (!key.empty() && !JS_IsException(v) && !strncmp(file, "w2n:", 4)) { bool again; { std::lock_guard<std::mutex> g(gCodeLock); again = gSeen[key]++ == 1; } if (again) { auto o = std::make_shared<std::string>(codeOf(ctx, v)); if (o->size() > 8) codeAdd(key, {(const uint8_t*)o->data(), o->size(), o}); } }  // workers e iframes repiten estos scripts
+    return v;
+}
+bool quickjsCompile(const std::string& src, const std::string& file, bool module, std::string& out) { JSRuntime* rt = JS_NewRuntime(); JS_SetMaxStackSize(rt, 1024 * 1024); JSContext* c = JS_NewContext(rt); JS_SetModuleLoaderFunc(rt, nullptr, [](JSContext* c, const char* n, void*) -> JSModuleDef* { return JS_NewCModule(c, n, [](JSContext*, JSModuleDef*) { return 0; }); }, nullptr); JSValue v = JS_Eval(c, src.c_str(), src.size(), file.c_str(), (module ? JS_EVAL_TYPE_MODULE : JS_EVAL_TYPE_GLOBAL) | JS_EVAL_FLAG_COMPILE_ONLY); bool ok = !JS_IsException(v); if (ok) out = codeOf(c, v); else JS_FreeValue(c, JS_GetException(c)); JS_FreeValue(c, v); JS_FreeContext(c); JS_FreeRuntime(rt); return ok && out.size() > 8; }
 class QuickJs : public JsEngine {
 public:
     QuickJs(JsNative f, JsModuleLoader m) : fn(std::move(f)), mods(std::move(m)) {
@@ -51,7 +68,7 @@ public:
 #ifdef W2N_JS_AOT_ONLY
         else { err = notCompiled(file); return false; }
 #else
-        else r = JS_Eval(ctx, src.c_str(), src.size(), file.c_str(), module ? JS_EVAL_TYPE_MODULE : JS_EVAL_TYPE_GLOBAL);
+        else { r = loadCode(ctx, src, file.c_str(), module); if (!JS_IsException(r)) { if (module && JS_ResolveModule(ctx, r) < 0) { JS_FreeValue(ctx, r); r = JS_EXCEPTION; } else r = JS_EvalFunction(ctx, r); } }
 #endif
         if (JS_IsException(r)) { err = describe(JS_GetException(ctx)); return false; }
         if (module && JS_PromiseState(ctx, r) == JS_PROMISE_REJECTED) { err = describe(JS_PromiseResult(ctx, r)); rejected.clear(); JS_FreeValue(ctx, r); return false; }
@@ -110,7 +127,7 @@ private:
 #ifdef W2N_JS_AOT_ONLY
             JS_ThrowTypeError(c, "%s", notCompiled(name).c_str()); return nullptr;
 #else
-            v = JS_Eval(c, src.c_str(), src.size(), name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+            v = loadCode(c, src, name, true);
 #endif
         }
         if (JS_IsException(v)) return nullptr; auto* m = (JSModuleDef*)JS_VALUE_GET_PTR(v); JS_FreeValue(c, v); return m;

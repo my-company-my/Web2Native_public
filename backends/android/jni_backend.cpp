@@ -1,7 +1,9 @@
 // Web2Native — puente JNI de Android. Toda la interfaz pasa por un solo método de Java: byte[] W2NHost.call(int op, int id, byte[] datos).
 #include <jni.h>
 #include <cstring>
+#include <mutex>
 #include <unordered_map>
+#include "../../core/effects.h"
 #include "../../core/app.h"
 #include "../../core/audio.h"
 #include "../../core/headless.h"
@@ -19,18 +21,20 @@ static JNIEnv* env() { JNIEnv* e = nullptr; if (gVm->GetEnv((void**)&e, JNI_VERS
 #endif
 } return e; }
 // El orden de esta lista debe coincidir con las constantes de W2NHost.java.
-enum Op { OpEnv, OpCreate, OpDestroy, OpChildren, OpFrame, OpStyle, OpText, OpControl, OpImage, OpTable, OpContent, OpScrollTo, OpFocus, OpMeasureText, OpMeasureControl, OpMeasureTable, OpImageSize, OpHitText, OpResolve, OpFont, OpFrameReq, OpTimer, OpTitle, OpWindow, OpMenu, OpAlert, OpDialog, OpNotify, OpClipGet, OpClipSet, OpUrl, OpOpen, OpDataDir, OpLog, OpPaint, OpPaintRead, OpPaintMeasure, OpPaintDecode, OpCanvas, OpGlView, OpAudioDecode, OpColor };
+enum Op { OpEnv, OpCreate, OpDestroy, OpChildren, OpFrame, OpStyle, OpText, OpControl, OpImage, OpTable, OpContent, OpScrollTo, OpFocus, OpMeasureText, OpMeasureControl, OpMeasureTable, OpImageSize, OpHitText, OpResolve, OpFont, OpFrameReq, OpTimer, OpTitle, OpWindow, OpMenu, OpAlert, OpDialog, OpNotify, OpClipGet, OpClipSet, OpUrl, OpOpen, OpDataDir, OpLog, OpPaint, OpPaintRead, OpPaintMeasure, OpPaintDecode, OpCanvas, OpGlView, OpAudioDecode, OpColor, OpSystem, OpMediaFrame, OpFlushed, OpSelection };
 
 struct W {  // escritor (little endian)
     std::string o; void raw(const void* p, size_t n) { o.append((const char*)p, n); } W& i(int32_t v) { raw(&v, 4); return *this; } W& f(float v) { raw(&v, 4); return *this; } W& b(bool v) { o += (char)v; return *this; } W& s(const std::string& v) { i((int)v.size()); o += v; return *this; }
-    W& c(const Color& k) { i(k.kind == Color::System ? (int)k.sys : 0); return i((int)((uint32_t)k.a << 24 | k.r << 16 | k.g << 8 | k.b)); } W& ss(const std::vector<std::string>& v) { i((int)v.size()); for (auto& x : v) s(x); return *this; }
+    W& c(const Color& k) { i(k.kind == Color::System ? (int)k.sys : 0); return i((int)((uint32_t)k.a << 24 | k.r << 16 | k.g << 8 | k.b)); } W& x(const std::string& v) { o += v; return *this; } W& ss(const std::vector<std::string>& v) { i((int)v.size()); for (auto& x : v) s(x); return *this; }
 };
 struct R {  // lector con límites
     std::string d; size_t p = 0; template <class T> T get() { T v{}; if (p + sizeof(T) <= d.size()) memcpy(&v, d.data() + p, sizeof(T)); p += sizeof(T); return v; } int i() { return get<int32_t>(); } float f() { return get<float>(); } std::string s() { int n = i(); if (n < 0 || p + n > d.size()) return ""; std::string r = d.substr(p, n); p += n; return r; }
 };
+static void shadows(W& w, const std::vector<Shadow>& l) { w.i((int)l.size()); for (auto& h : l) w.f(h.x).f(h.y).f(h.blur).f(h.spread).c(h.color).b(h.inset); }
+static void stages(W& w, const std::vector<Filter>& f) { auto l = filterStages(f); w.i((int)l.size()); for (auto& s : l) { w.i(s.color ? 0 : s.blur > 0 ? 1 : 2); if (s.color) for (float v : s.m) w.f(v); else if (s.blur > 0) w.f(s.blur); else shadows(w, {s.drop}); } }
 static void text(W& w, const TextContent& t) {
-    w.i((int)t.align).f(t.lineHeight).b(t.wrap).b(t.ellipsis).b(t.breakAnywhere).b(t.selectable).i((int)t.attachments.size()); for (auto& a : t.attachments) w.f(a.w).f(a.h).f(a.baseline); w.i((int)t.runs.size());
-    for (auto& r : t.runs) w.s(r.text).ss(r.family).f(r.size).i(r.weight).b(r.italic).c(r.color).c(r.background).i(r.deco).f(r.letterSpacing).f(r.rise).i(r.attachment);
+    w.i((int)t.align).f(t.lineHeight).b(t.wrap).b(t.ellipsis).b(t.breakAnywhere).b(t.selectable).b(t.editable).s(t.hint).c(t.hintColor).f(t.indent).c(t.selBack); w.i((int)t.paras.size()); for (auto& p : t.paras) w.f(p.before).f(p.left).f(p.first).f(p.line).i((int)p.align); w.i((int)t.attachments.size()); for (auto& a : t.attachments) w.f(a.w).f(a.h).f(a.baseline); w.i((int)t.runs.size());
+    for (auto& r : t.runs) w.s(r.text).ss(r.family).f(r.size).i(r.weight).b(r.italic).c(r.color).c(r.background).i(r.deco).f(r.letterSpacing).f(r.rise).i(r.attachment), shadows(w, r.shadow);
 }
 static void control(W& w, const ControlState& c) {
     w.i((int)c.kind).s(c.text).s(c.placeholder).s(c.type).b(c.enabled).b(c.checked).b(c.native).b(c.readOnly).b(c.primary).ss(c.options); for (bool b : c.optionDisabled) w.b(b); w.i(c.selected).f(c.value).f(c.min).f(c.max).f(c.step).b(c.indeterminate).i(c.rows).i(c.cols).ss(c.family).f(c.fontSize).i(c.weight).b(c.italic).c(c.color).c(c.placeholderColor).c(c.tint).i((int)c.align).b(c.dark);
@@ -54,8 +58,12 @@ public:
     void write(int x, int y, int W2, int H, const uint8_t* i) override { W& o = on(11).i(x).i(y).i(W2).i(H); size_t n = (size_t)W2 * H * 4, at = o.o.size(); o.o.resize(at + n); auto* q = (uint8_t*)o.o.data() + at; for (size_t k = 0; k < n; k += 4) { uint32_t a = i[k + 3]; if (a == 255) { memcpy(q + k, i + k, 4); continue; } for (int c = 0; c < 3; c++) q[k + c] = (uint8_t)((i[k + c] * a + 127) / 255); q[k + 3] = (uint8_t)a; } } void flush() override { Q->run(); }
 };
 
+// Respuestas de los servicios del sistema. Sys.java las envía desde cualquier hilo; el número de sesión es único en el proceso.
+static std::mutex gSysM; static std::unordered_map<int, SysReply> gSys;
 class DroidBackend : public Backend {
 public:
+    bool system(uint32_t id, const std::string& op, const std::string& json, std::string data, const SysReply& r) override { if (op == ".close") { std::lock_guard<std::mutex> l(gSysM); gSys.erase((int)id); } else if (r) { std::lock_guard<std::mutex> l(gSysM); gSys[(int)id] = r; } return ask(OpSystem, (int)id, W().s(op).s(json).x(data)).i() != 0; }
+    std::shared_ptr<Surface2D> mediaFrame(uint32_t id) override { paint->run(); auto s = std::make_shared<DroidSurface>(paint, 0, 0, false); R r = ask(OpMediaFrame, (int)id, W().i(s->id)); s->w = r.i(); s->h = r.i(); return s->w > 0 ? s : nullptr; }
     jobject host; std::unique_ptr<Engine> engine;
     std::string call(int op, int id, const std::string& d = "") { JNIEnv* e = env(); jbyteArray a = e->NewByteArray((jsize)d.size()); e->SetByteArrayRegion(a, 0, (jsize)d.size(), (const jbyte*)d.data()); auto r = (jbyteArray)e->CallObjectMethod(host, gCall, op, id, a); e->DeleteLocalRef(a); std::string o; if (e->ExceptionCheck()) { e->ExceptionDescribe(); e->ExceptionClear(); return o; } if (r) { o.resize(e->GetArrayLength(r)); e->GetByteArrayRegion(r, 0, (jsize)o.size(), (jbyte*)o.data()); e->DeleteLocalRef(r); } return o; }
     R ask(int op, int id, const W& w) { return R{call(op, id, w.o)}; }
@@ -70,12 +78,13 @@ public:
     void createView(ViewId i, ViewKind k) override { call(OpCreate, i, W().i((int)k).o); } void destroyView(ViewId i) override { call(OpDestroy, i); }
     void setChildren(ViewId i, const std::vector<ViewId>& k) override { W w; w.i((int)k.size()); for (auto c : k) w.i((int)c); call(OpChildren, i, w.o); }
     void setFrame(ViewId i, Rect f, const float in[4]) override { call(OpFrame, i, W().f(f.x).f(f.y).f(f.w).f(f.h).f(in[0]).f(in[1]).f(in[2]).f(in[3]).o); }
+    void didFlush() override { W w; call(OpFlushed, 0, w.o); }
     void setStyle(ViewId i, const ViewStyle& s) override {
         W w; w.c(s.background).i((int)s.gradient.size()); for (auto& g : s.gradient) { w.f(g.angle).b(g.radial).i((int)g.stops.size()); for (auto& t : g.stops) w.c(t.color).f(t.pos); } for (int k = 0; k < 4; k++) w.f(s.borderWidth[k]).i((int)s.borderStyle[k]).c(s.borderColor[k]).f(s.radius[k]);
-        w.i((int)s.shadow.size()); for (auto& h : s.shadow) w.f(h.x).f(h.y).f(h.blur).f(h.spread).c(h.color).b(h.inset); w.f(s.opacity); for (float m : s.transform) w.f(m); w.b(s.clip).b(s.visible).b(s.hitTest).i((int)s.fit).b(s.scrollX).b(s.scrollY).b(s.pixelated).i((int)s.clipPoly.size()); for (float q : s.clipPoly) w.f(q); w.s(s.label).s(s.role); call(OpStyle, i, w.o);
+        w.i((int)s.shadow.size()); for (auto& h : s.shadow) w.f(h.x).f(h.y).f(h.blur).f(h.spread).c(h.color).b(h.inset); w.f(s.opacity); for (float m : s.transform) w.f(m); w.b(s.clip).b(s.visible).b(s.hitTest).i((int)s.fit).b(s.scrollX).b(s.scrollY).b(s.pixelated).i((int)s.clipPoly.size()); for (float q : s.clipPoly) w.f(q); w.s(s.label).s(s.role); stages(w, s.filter); stages(w, s.backdrop); w.i((int)s.blend).b(s.isolate); call(OpStyle, i, w.o);
     }
     void setText(ViewId i, const TextContent& t) override { W w; text(w, t); call(OpText, i, w.o); } void setControl(ViewId i, const ControlState& c) override { W w; control(w, c); call(OpControl, i, w.o); } void setTable(ViewId i, const TableData& t) override { W w; table(w, t); call(OpTable, i, w.o); }
-    void setImage(ViewId i, const std::string& key, const Blob& b) override { W w; w.s(key); w.raw(b.data, b.size); call(OpImage, i, w.o); } void setContentSize(ViewId i, float a, float b) override { call(OpContent, i, W().f(a).f(b).o); } void scrollTo(ViewId i, float x, float y, bool an) override { call(OpScrollTo, i, W().f(x).f(y).b(an).o); } void focus(ViewId i, bool on) override { call(OpFocus, i, W().b(on).o); }
+    void setImage(ViewId i, const std::string& key, const Blob& b) override { W w; w.s(key); w.raw(b.data, b.size); call(OpImage, i, w.o); } void setContentSize(ViewId i, float a, float b) override { call(OpContent, i, W().f(a).f(b).o); } void scrollTo(ViewId i, float x, float y, bool an) override { call(OpScrollTo, i, W().f(x).f(y).b(an).o); } void focus(ViewId i, bool on) override { call(OpFocus, i, W().b(on).o); } void setSelection(ViewId i, int a, int b) override { call(OpSelection, i, W().i(a).i(b).o); }
     TextMetrics measureText(const TextContent& t, float mw) override { W w; w.f(mw); text(w, t); R r = ask(OpMeasureText, 0, w); TextMetrics m; m.w = r.f(); m.h = r.f(); m.firstBaseline = r.f(); m.lastBaseline = r.f(); m.attachments.resize(t.attachments.size()); for (auto& a : m.attachments) { a.x = r.f(); a.y = r.f(); a.w = r.f(); a.h = r.f(); } return m; }
     ControlSize size(R r) { ControlSize s; s.w = r.f(); s.h = r.f(); s.baseline = r.f(); return s; } ControlSize measureControl(const ControlState& c) override { W w; control(w, c); return size(ask(OpMeasureControl, 0, w)); } ControlSize measureTable(const TableData& t, float mw) override { W w; w.f(std::isfinite(mw) ? mw : -1); table(w, t); return size(ask(OpMeasureTable, 0, w)); }
     bool imageSize(const std::string& key, const Blob& b, float& x, float& y) override { W w; w.s(key); w.raw(b.data, b.size); R r = ask(OpImageSize, 0, w); x = r.f(); y = r.f(); return x > 0 && y > 0; }
@@ -110,6 +119,14 @@ J(void, nativeSurface)(JNIEnv* e, jobject, jlong h, jint v, jobject s) {
 #endif
 }
 J(void, nativeAction)(JNIEnv* e, jobject, jlong h, jint v, jint a, jstring s, jdouble n) { B(h).engine->onAction((ViewId)v, (Action)a, js(e, s), n); } J(jboolean, nativeKey)(JNIEnv* e, jobject, jlong h, jstring t, jstring k, jint m) { return B(h).engine->onKey(js(e, t).c_str(), js(e, k), m); }
+J(void, nativeEdit)(JNIEnv* e, jobject, jlong h, jint v, jint a, jint n, jstring s) { B(h).engine->onEdit((ViewId)v, a, n, js(e, s)); } J(void, nativeSelect)(JNIEnv*, jobject, jlong h, jint v, jint a, jint b) { B(h).engine->onSelect((ViewId)v, a, b); }
 J(void, nativeDialog)(JNIEnv* e, jobject, jlong h, jint t, jobjectArray p) { std::vector<std::string> v; for (int i = 0; i < e->GetArrayLength(p); i++) v.push_back(js(e, (jstring)e->GetObjectArrayElement(p, i))); B(h).engine->onDialog((uint32_t)t, v); } J(void, nativeMenu)(JNIEnv* e, jobject, jlong h, jstring i) { B(h).engine->onMenu(js(e, i)); } J(jboolean, nativeBack)(JNIEnv*, jobject, jlong h) { return B(h).engine->back(); }
 J(jstring, nativeEval)(JNIEnv* e, jobject, jlong h, jstring s) { std::string o; bool ok = B(h).engine->eval(js(e, s), o); B(h).engine->flush(); return ok ? nullptr : e->NewStringUTF(o.c_str()); }
+extern "C" JNIEXPORT void JNICALL Java_com_web2native_Effects_apply(JNIEnv* e, jclass, jintArray px, jint w, jint h, jfloatArray st, jfloat k) {
+    std::vector<float> f(e->GetArrayLength(st)); e->GetFloatArrayRegion(st, 0, (jsize)f.size(), f.data()); std::vector<FilterStage> l; for (size_t i = 0; i < f.size();) { FilterStage s; int t = (int)f[i++]; if (t == 0) { s.color = true; std::copy(&f[i], &f[i] + 20, s.m); i += 20; } else if (t == 1) s.blur = f[i++]; else { s.blur = -1; s.drop.x = f[i]; s.drop.y = f[i + 1]; s.drop.blur = f[i + 2]; s.drop.color = Color::rgba((uint8_t)f[i + 4], (uint8_t)f[i + 5], (uint8_t)f[i + 6], (uint8_t)f[i + 3]); i += 7; } l.push_back(s); }
+    jint* p = e->GetIntArrayElements(px, nullptr); size_t n = (size_t)w * h; auto* b = (uint8_t*)p; for (size_t i = 0; i < n; i++) { uint8_t* q = b + i * 4; for (int c = 0; c < 3; c++) q[c] = (uint8_t)(q[c] * q[3] / 255); } applyStages(b, w, h, l, k, true); for (size_t i = 0; i < n; i++) { uint8_t* q = b + i * 4; if (q[3] && q[3] < 255) for (int c = 0; c < 3; c++) q[c] = (uint8_t)std::min(255, (q[c] * 255 + q[3] / 2) / q[3]); } e->ReleaseIntArrayElements(px, p, 0);
+}
+extern "C" JNIEXPORT void JNICALL Java_com_web2native_Sys_nativeSys(JNIEnv* e, jclass, jint id, jstring ev, jstring json, jbyteArray d) {
+    SysReply f; std::string v = js(e, ev); { std::lock_guard<std::mutex> l(gSysM); auto it = gSys.find(id); if (it == gSys.end()) return; f = it->second; if (v == "ok" || v == "error" || v == "end") gSys.erase(it); } std::string b; if (d) { b.resize(e->GetArrayLength(d)); e->GetByteArrayRegion(d, 0, (jsize)b.size(), (jbyte*)b.data()); } f(v, js(e, json), std::move(b));
+}
 J(jint, nativeViewId)(JNIEnv* e, jobject, jlong h, jstring s) { std::string id = js(e, s); Engine& g = *B(h).engine; g.flush(); int r = 0; Document::each(g.doc.root, [&](Node* n) { if (!r && !n->isText && n->attrOr("id") == id) r = (int)g.viewId(n); }); return r; }

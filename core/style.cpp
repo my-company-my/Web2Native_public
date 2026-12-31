@@ -131,6 +131,7 @@ static bool unitToPx(const Token& t, const Style& s, ParseCtx& c, bool forFontSi
         if (u.size() == 3 && (u[0] == 's' || u[0] == 'l' || u[0] == 'd') && u[1] == 'v') u = u.substr(1);  // svh, lvh, dvh
         if (u == "vw") out = t.num * w / 100; else if (u == "vh") out = t.num * h / 100;
         else if (u == "vmin") out = t.num * std::min(w, h) / 100; else if (u == "vmax") out = t.num * std::max(w, h) / 100;
+        else if (u.size() > 3 - (u.size() == 3) && u[0] == 'c' && u[1] == 'q') { float cw = c.cw >= 0 ? c.cw : w, ch = c.ch >= 0 ? c.ch : h; std::string k = u.substr(2); if (k == "w" || k == "i") out = t.num * cw / 100; else if (k == "h" || k == "b") out = t.num * ch / 100; else if (k == "min") out = t.num * std::min(cw, ch) / 100; else if (k == "max") out = t.num * std::max(cw, ch) / 100; else return false; }
         else return false;
         c.viewport = true;
     }
@@ -209,6 +210,7 @@ static uint8_t u8(float v) { return (uint8_t)std::lround(std::clamp(v, 0.f, 255.
 static float hue2(float p, float q, float t) { if (t < 0) t += 1; if (t > 1) t -= 1; if (t < 1 / 6.f) return p + (q - p) * 6 * t; if (t < .5f) return q; if (t < 2 / 3.f) return p + (q - p) * (2 / 3.f - t) * 6; return p; }
 static float gam(float x) { x = std::clamp(x, 0.f, 1.f); return x <= .0031308f ? 12.92f * x : 1.055f * std::pow(x, 1 / 2.4f) - .055f; }
 
+thread_local const std::function<Color(const Color&)>* gMixColor = nullptr;
 bool parseColor(const Token* tk, size_t n, size_t& used, Color& out) {
     Cur q(tk, tk + n); const Token& t = q.cur();
     auto done = [&] { used = q.p - tk; return true; };
@@ -243,7 +245,7 @@ bool parseColor(const Token* tk, size_t n, size_t& used, Color& out) {
             Cur a = q.args(); if (!a.ident("in")) return false; bool srgb = a.cur().is(Tok::Ident) && lower(a.cur().s) == "srgb"; while (!a.end() && !a.cur().is(Tok::Comma)) { a.next(); a.ws(); } Color c[2]; float p[2] = {-1, -1};
             for (int i = 0; i < 2; i++) { if (!a.comma()) return false; if (a.cur().is(Tok::Pct)) { p[i] = a.cur().num / 100; a.next(); a.ws(); } size_t u = 0; if (!parseColor(a.p, a.e - a.p, u, c[i])) return false; a.p += u; a.ws(); if (!a.end() && a.cur().is(Tok::Pct)) { p[i] = a.cur().num / 100; a.next(); a.ws(); } }
             if (p[0] < 0 && p[1] < 0) p[0] = p[1] = .5f; else if (p[0] < 0) p[0] = 1 - p[1]; else if (p[1] < 0) p[1] = 1 - p[0]; float sum = p[0] + p[1], al = std::min(1.f, sum); if (sum <= 0) return false; p[0] /= sum; p[1] /= sum;
-            if (c[0].kind != Color::RGB || c[1].kind != Color::RGB) { out = p[0] >= p[1] ? c[0] : c[1]; return done(); }  // currentcolor y los colores del sistema no se conocen al leer el CSS
+            if (gMixColor) for (auto& k : c) if (k.kind != Color::RGB && !k.transparent()) k = (*gMixColor)(k); if (c[0].kind != Color::RGB || c[1].kind != Color::RGB) { out = p[0] >= p[1] ? c[0] : c[1]; return done(); }  // currentcolor y los colores del sistema no se conocen al leer el CSS
             float v[2][4]; auto lin = [](float x) { return x <= .04045f ? x / 12.92f : std::pow((x + .055f) / 1.055f, 2.4f); }; auto gam = [](float x) { return x <= .0031308f ? x * 12.92f : 1.055f * std::pow(x, 1 / 2.4f) - .055f; };
             for (int i = 0; i < 2; i++) { float r = c[i].r / 255.f, g = c[i].g / 255.f, b = c[i].b / 255.f; if (!srgb) { r = lin(r); g = lin(g); b = lin(b); float l = std::cbrt(.4122214708f * r + .5363325363f * g + .0514459929f * b), m = std::cbrt(.2119034982f * r + .6806995451f * g + .1073969566f * b), s2 = std::cbrt(.0883024619f * r + .2817188376f * g + .6299787005f * b); r = .2104542553f * l + .793617785f * m - .0040720468f * s2; g = 1.9779984951f * l - 2.428592205f * m + .4505937099f * s2; b = .0259040371f * l + .7827717662f * m - .808675766f * s2; } v[i][0] = r; v[i][1] = g; v[i][2] = b; v[i][3] = c[i].a / 255.f; }
             float A = v[0][3] * p[0] + v[1][3] * p[1], o[3]; for (int k = 0; k < 3; k++) o[k] = A > 0 ? (v[0][k] * v[0][3] * p[0] + v[1][k] * v[1][3] * p[1]) / A : 0; if (!srgb) { float l = o[0] + .3963377774f * o[1] + .2158037573f * o[2], m = o[0] - .1055613458f * o[1] - .0638541728f * o[2], s2 = o[0] - .0894841775f * o[1] - 1.291485548f * o[2]; l = l * l * l; m = m * m * m; s2 = s2 * s2 * s2; o[0] = gam(4.0767416621f * l - 3.3077115913f * m + .2309699292f * s2); o[1] = gam(-1.2684380046f * l + 2.6097574011f * m - .3413193965f * s2); o[2] = gam(-.0041960863f * l - .7034186147f * m + 1.707614701f * s2); }
@@ -300,6 +302,12 @@ static void lerpV(Length& o, const Length& a, const Length& b, float t) {
     if (a.kind == Length::Fixed && b.kind == Length::Fixed) { o = Length::fixed(mix(a.px, b.px, t)); o.pct = mix(a.pct, b.pct, t); return; }
     auto ex = [](const Length& l, float k) { CalcExpr e; if (l.kind == Length::Fixed) { e.px = l.px; e.pct = l.pct; } else e = *l.expr; CalcExpr m; m.op = CalcExpr::Mul; m.k = k; m.args = {e}; return m; };
     CalcExpr e; e.op = CalcExpr::Add; e.args = {ex(a, 1 - t), ex(b, t)}; o = Length::of(Length::Expr); o.expr = std::make_shared<CalcExpr>(e);
+}
+static void lerpV(std::vector<Shadow>& o, const std::vector<Shadow>& a, const std::vector<Shadow>& b, float t);
+static float filterNone(uint8_t k) { return k == Filter::Brightness || k == Filter::Contrast || k == Filter::Opacity || k == Filter::Saturate ? 1.f : 0.f; }
+static void lerpV(std::vector<Filter>& o, const std::vector<Filter>& a, const std::vector<Filter>& b, float t) {
+    size_t n = std::max(a.size(), b.size()); std::vector<Filter> r(n); for (size_t i = 0; i < n; i++) if (i < a.size() && i < b.size() && a[i].k != b[i].k) { o = t < .5f ? a : b; return; }
+    for (size_t i = 0; i < n; i++) { const Filter& k = i < a.size() ? a[i] : b[i]; r[i].k = k.k; float z = filterNone(k.k), x = i < a.size() ? a[i].v : z, y = i < b.size() ? b[i].v : z; r[i].v = x + (y - x) * t; if (k.k == Filter::Drop) { std::vector<Shadow> q; Shadow e; e.color = Color(); lerpV(q, {i < a.size() ? a[i].s : e}, {i < b.size() ? b[i].s : e}, t); r[i].s = q[0]; } } o = r;
 }
 static void lerpV(std::vector<Shadow>& o, const std::vector<Shadow>& a, const std::vector<Shadow>& b, float t) {
     size_t n = std::max(a.size(), b.size()); std::vector<Shadow> r(n);
@@ -439,6 +447,30 @@ static bool pShadow(Cur& q, Style& s, ParseCtx& c, std::vector<Shadow>& out) {
     } while (q.comma());
     return true;
 }
+static bool pFilter(Cur& q, Style& s, ParseCtx& c, std::vector<Filter>& out) {
+    out.clear(); if (q.ident("none")) return true;
+    while (!q.end()) {
+        if (!q.cur().is(Tok::Func)) return false; std::string f = lower(q.cur().s); Cur a = q.args(); Filter r; static const char* n[] = {"blur", "brightness", "contrast", "grayscale", "hue-rotate", "invert", "opacity", "saturate", "sepia", "drop-shadow"}; int k = -1; for (int i = 0; i < 10; i++) if (f == n[i]) k = i; if (k < 0) return false; r.k = (uint8_t)k;
+        if (k == Filter::Drop) { std::vector<Shadow> v; if (!pShadow(a, s, c, v) || v.size() != 1 || v[0].spread || v[0].inset) return false; r.s = v[0]; }
+        else if (k == Filter::Blur) { Length l; if (!a.end()) { if (!parseLen(a, s, c, l) || l.px < 0) return false; r.v = l.px; } }
+        else if (k == Filter::Hue) { if (!a.end()) { const Token& t = a.cur(); std::string u = lower(t.s); if (t.is(Tok::Num) && t.num == 0) r.v = 0; else if (!t.is(Tok::Dim)) return false; else r.v = u == "deg" ? t.num : u == "rad" ? t.num * 57.29578f : u == "turn" ? t.num * 360 : u == "grad" ? t.num * .9f : NAN; if (std::isnan(r.v)) return false; a.next(); } }
+        else { r.v = 1; if (!a.end()) { float v; if (a.cur().is(Tok::Pct)) { v = a.cur().num / 100; a.next(); } else if (!parseNum(a, s, c, v)) return false; if (v < 0) return false; r.v = k == Filter::Gray || k == Filter::Invert || k == Filter::Opacity || k == Filter::Sepia ? std::min(1.f, v) : v; } }
+        if (!a.end()) return false; out.push_back(r);
+    }
+    return !out.empty();
+}
+std::vector<FilterStage> filterStages(const std::vector<Filter>& f) {
+    std::vector<FilterStage> r; auto mul = [&](const float (&m)[20]) { if (r.empty() || !r.back().color) { FilterStage s; s.color = true; for (int i = 0; i < 4; i++) s.m[i * 6] = 1; r.push_back(s); } float o[20]; const float* a = r.back().m; for (int i = 0; i < 4; i++) for (int j = 0; j < 5; j++) { o[i * 5 + j] = j == 4 ? m[i * 5 + 4] : 0; for (int k = 0; k < 4; k++) o[i * 5 + j] += m[i * 5 + k] * a[k * 5 + j]; } std::copy(o, o + 20, r.back().m); };
+    for (auto& x : f) { float v = x.v, i = 1 - v; switch (x.k) {
+        case Filter::Blur: if (v > 0) { FilterStage s; s.blur = v; r.push_back(s); } break; case Filter::Drop: { FilterStage s; s.drop = x.s; s.blur = -1; r.push_back(s); break; }
+        case Filter::Brightness: mul({v, 0, 0, 0, 0, 0, v, 0, 0, 0, 0, 0, v, 0, 0, 0, 0, 0, 1, 0}); break; case Filter::Contrast: { float o = .5f - .5f * v; mul({v, 0, 0, 0, o, 0, v, 0, 0, o, 0, 0, v, 0, o, 0, 0, 0, 1, 0}); break; }
+        case Filter::Gray: mul({.2126f + .7874f * i, .7152f - .7152f * i, .0722f - .0722f * i, 0, 0, .2126f - .2126f * i, .7152f + .2848f * i, .0722f - .0722f * i, 0, 0, .2126f - .2126f * i, .7152f - .7152f * i, .0722f + .9278f * i, 0, 0, 0, 0, 0, 1, 0}); break;
+        case Filter::Sepia: mul({.393f + .607f * i, .769f - .769f * i, .189f - .189f * i, 0, 0, .349f - .349f * i, .686f + .314f * i, .168f - .168f * i, 0, 0, .272f - .272f * i, .534f - .534f * i, .131f + .869f * i, 0, 0, 0, 0, 0, 1, 0}); break;
+        case Filter::Saturate: mul({.213f + .787f * v, .715f - .715f * v, .072f - .072f * v, 0, 0, .213f - .213f * v, .715f + .285f * v, .072f - .072f * v, 0, 0, .213f - .213f * v, .715f - .715f * v, .072f + .928f * v, 0, 0, 0, 0, 0, 1, 0}); break;
+        case Filter::Hue: { float a = v * 3.14159265f / 180, c = std::cos(a), n = std::sin(a); mul({.213f + c * .787f - n * .213f, .715f - c * .715f - n * .715f, .072f - c * .072f + n * .928f, 0, 0, .213f - c * .213f + n * .143f, .715f + c * .285f + n * .140f, .072f - c * .072f - n * .283f, 0, 0, .213f - c * .213f - n * .787f, .715f - c * .715f + n * .715f, .072f + c * .928f + n * .072f, 0, 0, 0, 0, 0, 1, 0}); break; }
+        case Filter::Invert: { float k = 1 - 2 * v; mul({k, 0, 0, 0, v, 0, k, 0, 0, v, 0, 0, k, 0, v, 0, 0, 0, 1, 0}); break; } case Filter::Opacity: mul({1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, v, 0}); break; } }
+    return r;
+}
 static bool pTransform(Cur& q, Style& s, ParseCtx& c, std::vector<TransformOp>& out) {
     out.clear(); if (q.ident("none")) return true;
     while (!q.end()) {
@@ -541,9 +573,9 @@ const std::vector<PropDef>& props() {
         DEF("vertical-align", false, 1, verticalAlign, KWP(verticalAlign, {"baseline", VAlign::Baseline}, {"top", VAlign::Top}, {"text-top", VAlign::Top}, {"middle", VAlign::Middle}, {"bottom", VAlign::Bottom}, {"text-bottom", VAlign::Bottom}, {"sub", VAlign::Sub}, {"super", VAlign::Super})),
         DEF("text-overflow", false, 1, textEllipsis, KWP(textEllipsis, {"clip", false}, {"ellipsis", true})),
         // --- caja
-        DEF("display", false, 1, display, KWP(display, {"none", Display::None}, {"contents", Display::Contents}, {"inline", Display::Inline}, {"block", Display::Block}, {"flow-root", Display::Block}, {"inline-block", Display::InlineBlock}, {"flex", Display::Flex}, {"inline-flex", Display::InlineFlex},
+        DEF("display", false, 1, display, P({ s.flowRoot = q.cur().ident("flow-root"); static const KW<Display> k[] = {{"none", Display::None}, {"contents", Display::Contents}, {"inline", Display::Inline}, {"block", Display::Block}, {"flow-root", Display::Block}, {"inline-block", Display::InlineBlock}, {"flex", Display::Flex}, {"inline-flex", Display::InlineFlex},
             {"grid", Display::Grid}, {"inline-grid", Display::InlineGrid}, {"table", Display::Table}, {"inline-table", Display::InlineTable}, {"table-row", Display::TableRow}, {"table-cell", Display::TableCell}, {"table-row-group", Display::TableRowGroup}, {"table-header-group", Display::TableHeaderGroup},
-            {"table-footer-group", Display::TableFooterGroup}, {"table-caption", Display::TableCaption}, {"table-column", Display::TableColumn}, {"table-column-group", Display::TableColumn}, {"list-item", Display::ListItem})),
+            {"table-footer-group", Display::TableFooterGroup}, {"table-caption", Display::TableCaption}, {"table-column", Display::TableColumn}, {"table-column-group", Display::TableColumn}, {"list-item", Display::ListItem}}; if (!kw(q, k, s.display)) return false; })),
         DEF("position", false, 1, position, KWP(position, {"static", Position::Static}, {"relative", Position::Relative}, {"absolute", Position::Absolute}, {"fixed", Position::Fixed}, {"sticky", Position::Sticky}, {"-webkit-sticky", Position::Sticky})),
         DEF("box-sizing", false, 1, borderBox, KWP(borderBox, {"content-box", false}, {"border-box", true})),
         DEF("width", false, 1, width, P({ if (!pSize(q, s, c, s.width, false)) return false; })), DEF("height", false, 1, height, P({ if (!pSize(q, s, c, s.height, false)) return false; })),
@@ -566,6 +598,15 @@ const std::vector<PropDef>& props() {
         DEF("outline-color", false, 1, outlineColor, P({ if (q.ident("auto") || q.ident("invert") || q.ident("-webkit-focus-ring-color")) s.outlineColor = Color::system(SysColor::Accent); else if (!qColor(q, s.outlineColor)) return false; })),
         DEF("image-rendering", true, 1, pixelated, P({ s.pixelated = q.ident("pixelated") || q.ident("crisp-edges") || q.ident("-webkit-optimize-contrast"); if (!s.pixelated && !q.ident("auto") && !q.ident("smooth")) return false; })),
         DEF("background-size", false, 1, bgSize, P({ s.bgSize = rest(q); })), DEF("background-position", false, 1, bgPos, P({ s.bgPos = rest(q); })), DEF("background-repeat", false, 1, bgRepeat, P({ s.bgRepeat = rest(q); })),
+        DEF("text-shadow", true, 1, textShadow, P({ std::vector<Shadow> v2; if (!pShadow(q, s, c, v2)) return false; for (auto& h : v2) if (h.inset || h.spread) return false; s.textShadow = v2; })),
+        DEF("text-indent", true, 1, textIndent, P({ Length l; if (!parseLen(q, s, c, l)) return false; s.textIndent = l; })),
+        DEF("filter", false, 1, filter, P({ if (!pFilter(q, s, c, s.filter)) return false; })), DEF("backdrop-filter", false, 1, backdropFilter, P({ if (!pFilter(q, s, c, s.backdropFilter)) return false; })),
+        DEF("mix-blend-mode", false, 1, blend, KWP(blend, {"normal", MixBlend::Normal}, {"multiply", MixBlend::Multiply}, {"screen", MixBlend::Screen}, {"overlay", MixBlend::Overlay}, {"darken", MixBlend::Darken}, {"lighten", MixBlend::Lighten}, {"color-dodge", MixBlend::ColorDodge}, {"color-burn", MixBlend::ColorBurn}, {"hard-light", MixBlend::HardLight}, {"soft-light", MixBlend::SoftLight}, {"difference", MixBlend::Difference}, {"exclusion", MixBlend::Exclusion}, {"hue", MixBlend::Hue}, {"saturation", MixBlend::Saturation}, {"color", MixBlend::Color}, {"luminosity", MixBlend::Luminosity}, {"plus-lighter", MixBlend::PlusLighter})),
+        DEF("isolation", false, 1, isolate, KWP(isolate, {"auto", false}, {"isolate", true})),
+        DEF("float", false, 1, floating, KWP(floating, {"none", Float::None}, {"left", Float::Left}, {"right", Float::Right}, {"inline-start", Float::Left}, {"inline-end", Float::Right})),
+        DEF("clear", false, 1, clear, KWP(clear, {"none", Clear::None}, {"left", Clear::Left}, {"right", Clear::Right}, {"both", Clear::Both}, {"inline-start", Clear::Left}, {"inline-end", Clear::Right})),
+        DEF("container-type", false, 1, containerType, KWP(containerType, {"normal", (uint8_t)0}, {"inline-size", (uint8_t)1}, {"size", (uint8_t)2})),
+        DEF("container-name", false, 1, containerName, P({ s.containerName.clear(); if (!q.ident("none")) while (q.cur().is(Tok::Ident)) { s.containerName.push_back(q.cur().s); q.next(); } })),
         DEF("box-shadow", false, 1, shadow, P({ std::vector<Shadow> v2; if (!pShadow(q, s, c, v2)) return false; s.shadow = v2; })),
         DEF("opacity", false, 1, opacity, P({ float n; if (q.cur().is(Tok::Pct)) { n = q.cur().num / 100; q.next(); } else if (!parseNum(q, s, c, n)) return false; s.opacity = std::clamp(n, 0.f, 1.f); })),
         DEF("transform", false, 1, transform, P({ std::vector<TransformOp> o; if (!pTransform(q, s, c, o)) return false; s.transform = o; })),
@@ -611,7 +652,7 @@ const std::vector<PropDef>& props() {
 }
 int propId(std::string_view name) {
     static const std::unordered_map<std::string_view, int> m = [] { std::unordered_map<std::string_view, int> r; auto& p = props(); for (size_t i = 0; i < p.size(); i++) r[p[i].name] = (int)i;
-        r["word-wrap"] = r["overflow-wrap"]; r["-webkit-appearance"] = r["appearance"]; r["-webkit-user-select"] = r["user-select"]; r["-webkit-box-sizing"] = r["box-sizing"]; r["grid-row-gap"] = r["row-gap"]; r["grid-column-gap"] = r["column-gap"];
+        r["word-wrap"] = r["overflow-wrap"]; r["-webkit-backdrop-filter"] = r["backdrop-filter"]; r["-webkit-filter"] = r["filter"]; r["-webkit-appearance"] = r["appearance"]; r["-webkit-user-select"] = r["user-select"]; r["-webkit-box-sizing"] = r["box-sizing"]; r["grid-row-gap"] = r["row-gap"]; r["grid-column-gap"] = r["column-gap"];
         r["margin-block-start"] = r["margin-top"]; r["margin-block-end"] = r["margin-bottom"]; r["margin-inline-start"] = r["margin-left"]; r["margin-inline-end"] = r["margin-right"];
         r["padding-block-start"] = r["padding-top"]; r["padding-block-end"] = r["padding-bottom"]; r["padding-inline-start"] = r["padding-left"]; r["padding-inline-end"] = r["padding-right"]; return r; }();
     auto it = m.find(name); return it == m.end() ? -1 : it->second;
@@ -619,7 +660,7 @@ int propId(std::string_view name) {
 
 // ================================================================ atajos
 static const char* kShort[] = {"margin", "padding", "inset", "border", "border-top", "border-right", "border-bottom", "border-left", "border-width", "border-style", "border-color", "border-radius",
-    "background", "flex", "flex-flow", "gap", "grid-gap", "overflow", "grid-column", "grid-row", "grid-area", "grid-template", "place-items", "place-content", "place-self", "font", "text-decoration", "list-style",
+    "container", "background", "flex", "flex-flow", "gap", "grid-gap", "overflow", "grid-column", "grid-row", "grid-area", "grid-template", "place-items", "place-content", "place-self", "font", "text-decoration", "list-style",
     "margin-inline", "margin-block", "padding-inline", "padding-block", "all", "outline"};
 int shorthandId(std::string_view n) { for (size_t i = 0; i < std::size(kShort); i++) if (n == kShort[i]) return 1000 + (int)i; return -1; }
 int shorthandCount() { return (int)std::size(kShort); }
@@ -639,6 +680,7 @@ bool expandShorthand(const std::string& n, const Tokens& v, std::vector<std::pai
     if (n == "border-width") return four("border-", "-width"); if (n == "border-style") return four("border-", "-style"); if (n == "border-color") return four("border-", "-color");
     if (n == "margin-inline") return pair("margin-left", "margin-right"); if (n == "margin-block") return pair("margin-top", "margin-bottom");
     if (n == "padding-inline") return pair("padding-left", "padding-right"); if (n == "padding-block") return pair("padding-top", "padding-bottom");
+    if (n == "container") { size_t k = 0; while (k < v.size() && !v[k].delim('/')) k++; Tokens a(v.begin(), v.begin() + k), b(v.begin() + std::min(v.size(), k + 1), v.end()); auto tr = [](Tokens& t) { while (!t.empty() && t.back().is(Tok::WS)) t.pop_back(); while (!t.empty() && t[0].is(Tok::WS)) t.erase(t.begin()); }; tr(a); tr(b); if (a.empty()) return false; if (b.empty()) b.push_back({Tok::Ident, 0, 0, "normal"}); out.push_back({propId("container-name"), a}); out.push_back({propId("container-type"), b}); return true; }
     if (n == "gap" || n == "grid-gap") return pair("row-gap", "column-gap"); if (n == "overflow") return pair("overflow-x", "overflow-y");
     if (n == "place-items") return pair("align-items", "justify-items"); if (n == "place-content") return pair("align-content", "justify-content"); if (n == "place-self") return pair("align-self", "justify-self");
     if (n == "border" || n.rfind("border-", 0) == 0 && n != "border-radius") {

@@ -62,10 +62,12 @@ void registerFont(const FontFaceInfo& f, NSData* data);
 W2NImage* image(const Blob& b);
 
 // Texto con TextKit: el mismo motor mide y dibuja, así que las líneas coinciden siempre.
+extern NSString* const kShadowsAttr;                               // segunda sombra y siguientes: las dibuja W2NLayoutManager
 extern NSString* const kRunAttr;                                   // NSNumber con el índice del run
 NSAttributedString* attributed(const TextContent& t);
 NSLayoutManager* makeLayoutManager();                             // [[NSLayoutManager alloc] init] con cssLines(). El que llama es el dueño
 void cssLines(NSLayoutManager* lm);                                // calcula el alto y la línea base de cada línea con las reglas de CSS. Todo NSLayoutManager que use attributed() lo necesita
+NSLayoutManager* newLayoutManager();
 struct TextLayout { NSTextStorage* storage; NSLayoutManager* manager; NSTextContainer* container; };
 TextMetrics measure(const TextContent& t, float maxW);
 float slack(const TextContent& t);                                 // holgura para el espacio que letter-spacing agrega tras la última letra
@@ -80,3 +82,17 @@ CGAffineTransform transformFor(const ViewStyle& s, CGFloat w, CGFloat h);  // co
 bool isIdentity(const float m[6]); bool isTranslation(const float m[6]); bool rotateScale(const float m[6], double& sx, double& sy, double& degrees);  // falso si hay reflejo o sesgo
 std::string dataDir(const std::string& appId);
 }  // namespace w2n::apple
+
+// Cambios que la persona hace en un editor (contenteditable). Observa el NSTextStorage: así recibe también dictado, corrección, deshacer y métodos de entrada.
+#ifdef W2N_GNUSTEP
+@protocol NSTextStorageDelegate <NSObject> @end
+#endif
+struct W2NEdit { int start, removed; std::string text; };
+@interface W2NEdits : NSObject <NSTextStorageDelegate> {
+@public
+    bool quiet; std::vector<W2NEdit> log; std::function<void(const W2NEdit&)> send; W2N_WEAK id view;  // NSTextView o UITextView
+}
+- (void)put:(const w2n::TextContent&)t;    // texto que pide el núcleo: el mismo texto conserva el cursor y la palabra sin confirmar
+- (void)flush;                             // envía los cambios pendientes
+@end
+void w2nSelect(id view, int a, int b);     // selección en un NSTextView o UITextView

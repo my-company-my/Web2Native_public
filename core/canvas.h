@@ -12,6 +12,7 @@ public:
     std::function<std::shared_ptr<Surface2D>(int, int)> make; std::function<std::shared_ptr<Surface2D>(const std::string& src)> image; std::function<std::shared_ptr<Surface2D>(const Blob&)> decode; std::function<void()> touched; std::function<void(const std::string&)> warn;
     JsVal op(int code, std::vector<JsVal>& a);
     std::shared_ptr<Surface2D> surface(uint32_t id); std::vector<uint32_t> takeDirty(); void clear() { objs_.clear(); dirty_.clear(); }
+    void put(uint32_t id, std::shared_ptr<Surface2D> s) { auto& o = objs_[id]; o.s = s; o.w = s->w; o.h = s->h; mark(id); } bool frame(uint32_t id, int w, int h, const uint8_t* rgba);  // video en vivo
     uint32_t adopt(std::shared_ptr<Surface2D> s);                                 // crea un canvas a partir de una superficie (ImageBitmap)
 private:
     struct St { Mat m; Draw2 d; Stroke2 ln; Font2 font; std::shared_ptr<Paint2> fill, stroke; uint8_t align = 0, base = 0; };  // align: start, left, center, right, end · base: alphabetic, top, hanging, middle, ideographic, bottom

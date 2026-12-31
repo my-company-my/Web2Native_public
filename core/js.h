@@ -29,10 +29,17 @@ std::string jsEnginesAvailable();
 // Guiones que w2n package compiló a código máquina (js/aot.h). El motor los encuentra por el hash del tipo y del texto.
 // tipo: 's' guion, 'm' módulo, 'f' función a partir de texto; en 'f', text empieza con los parámetros y '\n'.
 std::string aotKey(char kind, const std::string& text);
+// Scripts ya compilados para QuickJS. El .w2n los guarda con el nombre "\x01" + clave; la clave depende del texto, del nombre del archivo y de la versión del motor.
+struct JsCode { const uint8_t* data = nullptr; size_t size = 0; std::shared_ptr<const void> own; };
+std::string codeKey(std::string_view src, const std::string& file, bool module); void codeAdd(const std::string& key, JsCode c);
+bool quickjsCompile(const std::string& src, const std::string& file, bool module, std::string& out);
 std::unique_ptr<JsEngine> makeQuickJs(JsNative, JsModuleLoader);
 std::unique_ptr<JsEngine> makeJsc(JsNative, JsModuleLoader);
 std::unique_ptr<JsEngine> makeV8(JsNative, JsModuleLoader);
 extern const char* const kCommonJs; extern const size_t kCommonJsLen;    // ventana y workers
 extern const char* const kRuntimeJs; extern const size_t kRuntimeJsLen;  // DOM
+extern const char* const kSystemJs; extern const size_t kSystemJsLen;    // dispositivos y sistema: se carga al usarla
+extern const char* const kEditJs; extern const size_t kEditJsLen;        // Range, Selection y edición
+extern const char* const kPlayerJs; extern const size_t kPlayerJsLen;    // <audio> y <video>
 extern const char* const kMediaJs; extern const size_t kMediaJsLen;      // canvas, WebGL y audio
 }  // namespace w2n

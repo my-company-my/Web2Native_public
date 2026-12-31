@@ -1,0 +1,4 @@
+<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#def;font:14px sans-serif}#h{height:400px}button{margin:10px}</style><button id="b">hijo</button><div id="h"></div>
+<script>addEventListener("message",e=>{if(e.data.eco!==undefined)e.source.postMessage({eco:e.data.eco+1,org:e.origin,w:innerWidth,h:innerHeight,p:parent!==window,t:top===parent},"*")});
+document.getElementById("b").onclick=e=>parent.postMessage({clic:[e.clientX>=10,e.clientY>=10,e.clientX<100]},"*");
+setTimeout(()=>parent.postMessage({timer:1},"*"),30);requestAnimationFrame(()=>parent.postMessage({raf:1},"*"));parent.postMessage({listo:location.pathname.endsWith("hijo.html"),url:document.title},"*")</script>
