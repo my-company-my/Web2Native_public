@@ -174,7 +174,7 @@ static LineBox lineBox(NSLayoutManager* lm, NSRange glyphs) {
 - (BOOL)layoutManager:(NSLayoutManager*)lm shouldSetLineFragmentRect:(inout CGRect*)rect lineFragmentUsedRect:(inout CGRect*)used baselineOffset:(inout CGFloat*)base inTextContainer:(NSTextContainer*)tc forGlyphRange:(NSRange)g { auto b = w2n::apple::lineBox(lm, g); rect->size.height = used->size.height = std::max((CGFloat)0, b.asc + b.desc); used->origin.y = rect->origin.y; *base = b.asc; return YES; }
 @end
 /** UIKit aplica el alto de línea del delegado pero no su línea base: el texto quedaría arriba en su línea. Aquí se dibuja cada línea donde corresponde. En AppKit la diferencia es 0. */
-@interface W2NLayoutManager : NSLayoutManager @end
+@interface W2NLayoutManager : NSLayoutManager - (CGFloat)shift:(NSRange)line; @end
 @implementation W2NLayoutManager
 - (CGFloat)shift:(NSRange)line {
     NSTextStorage* ts = self.textStorage; for (NSUInteger g = line.location; g < NSMaxRange(line); g++) {
@@ -188,9 +188,13 @@ static LineBox lineBox(NSLayoutManager* lm, NSRange glyphs) {
 }
 @end
 namespace w2n::apple {
+float lineShift(NSLayoutManager* lm, NSUInteger c) {
+    NSUInteger n = lm.textStorage.length; if (!n || ![lm isKindOfClass:W2NLayoutManager.class]) return 0; NSRange line; [lm lineFragmentRectForGlyphAtIndex:[lm glyphIndexForCharacterAtIndex:std::min(c, n - 1)] effectiveRange:&line]; return line.length ? (float)[(W2NLayoutManager*)lm shift:line] : 0;
+}
 void cssLines(NSLayoutManager* lm) { static W2NLines* d = [W2NLines new]; lm.delegate = d; }
 NSLayoutManager* makeLayoutManager() { NSLayoutManager* m = [[W2NLayoutManager alloc] init]; cssLines(m); return m; }
 #else
+float lineShift(NSLayoutManager*, NSUInteger) { return 0; }
 void cssLines(NSLayoutManager*) {}
 NSLayoutManager* makeLayoutManager() { return [[NSLayoutManager alloc] init]; }
 #endif

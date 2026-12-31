@@ -20,6 +20,11 @@ class IosBackend;
 @implementation W2NScroll
 - (BOOL)touchesShouldCancelInContentView:(UIView*)v { return [v isKindOfClass:UIButton.class] || [super touchesShouldCancelInContentView:v]; }
 @end
+/** UIKit coloca el cursor con su línea base; el texto se dibuja con la de CSS (W2NLayoutManager). Sin esto el cursor queda arriba de su renglón. */
+@interface W2NText : UITextView @end
+@implementation W2NText
+- (CGRect)caretRectForPosition:(UITextPosition*)p { CGRect r = [super caretRectForPosition:p]; r.origin.y += w2n::apple::lineShift(self.layoutManager, (NSUInteger)std::max<NSInteger>(0, [self offsetFromPosition:self.beginningOfDocument toPosition:p])); return r; }
+@end
 @interface W2NBox : UIView <UITextFieldDelegate, UITextViewDelegate, UITableViewDataSource, UITableViewDelegate, UIScrollViewDelegate> {
 @public
     IosBackend* be; ViewId vid; ViewKind kind; ViewStyle style; ControlState ctl; TableData table; TextContent text; w2n::Rect frameIn; float inset[4]; bool plain, quiet, rootScroll; ObjectFit fit;
@@ -46,7 +51,7 @@ public:
     void createView(ViewId i, ViewKind k) override {
         W2NBox* v = [[W2NBox alloc] initWithFrame:CGRectZero]; v->be = this; v->vid = i; v->kind = k; v.backgroundColor = UIColor.clearColor; v.opaque = NO; v.contentMode = UIViewContentModeRedraw; views[i] = v;
         if (k == ViewKind::Scroll) { UIScrollView* s = [W2NScroll new]; s.delegate = v; s.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever; s.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive; v.content = [UIView new]; [s addSubview:v.content]; v.inner = s; [v addSubview:s]; }
-        else if (k == ViewKind::Text || k == ViewKind::Editor) { NSTextStorage* ts = [NSTextStorage new]; NSLayoutManager* lm = newLayoutManager(); NSTextContainer* tc = [[NSTextContainer alloc] initWithSize:CGSizeMake(10, 1e7)]; tc.lineFragmentPadding = 0; [lm addTextContainer:tc]; [ts addLayoutManager:lm]; v.storage = ts; UITextView* t = [[UITextView alloc] initWithFrame:CGRectZero textContainer:tc]; t.editable = NO; t.scrollEnabled = NO; t.backgroundColor = UIColor.clearColor; t.textContainerInset = UIEdgeInsetsZero; t.dataDetectorTypes = UIDataDetectorTypeNone; t.textDragInteraction.enabled = NO; v.inner = t; [v addSubview:t]; t.delegate = v;
+        else if (k == ViewKind::Text || k == ViewKind::Editor) { NSTextStorage* ts = [NSTextStorage new]; NSLayoutManager* lm = newLayoutManager(); NSTextContainer* tc = [[NSTextContainer alloc] initWithSize:CGSizeMake(10, 1e7)]; tc.lineFragmentPadding = 0; [lm addTextContainer:tc]; [ts addLayoutManager:lm]; v.storage = ts; UITextView* t = [[W2NText alloc] initWithFrame:CGRectZero textContainer:tc]; t.editable = NO; t.scrollEnabled = NO; t.backgroundColor = UIColor.clearColor; t.textContainerInset = UIEdgeInsetsZero; t.dataDetectorTypes = UIDataDetectorTypeNone; t.textDragInteraction.enabled = NO; v.inner = t; [v addSubview:t]; t.delegate = v;
             if (k == ViewKind::Editor) { t.editable = YES; t.allowsEditingTextAttributes = YES; W2NEdits* d = [W2NEdits new]; d->view = t; IosBackend* me = this; ViewId id = i; d->send = [me, id](const W2NEdit& e) { if (me->engine && me->views.count(id)) me->engine->onEdit(id, e.start, e.removed, e.text); }; ts.delegate = d; v.edits = d; } }
         else if (k == ViewKind::Video) { v->plain = true; v.inner = [UIView new]; [v addSubview:v.inner]; }
         else if (k == ViewKind::Canvas) { v->plain = true; UIView* c = [UIView new]; c.userInteractionEnabled = NO; c.layer.contentsGravity = kCAGravityResize; v.inner = c; [v addSubview:c]; }
