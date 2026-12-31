@@ -10,14 +10,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        v: ["/O2 /Ob2 /DNDEBUG /Z7", "/O2 /Ob1 /DNDEBUG /Zi /FS"]
+        v: ["12-105", "106-163", "164-235", "236-299", "300-384", "385-463"]
     steps:
       - uses: actions/checkout@v4
+      - name: Apagar el optimizador en un tramo
+        shell: bash
+        run: |
+          python - <<'PY'
+          a, b = map(int, "${{ matrix.v }}".split("-"))
+          l = open("core/engine.cpp", encoding="utf-8").read().split("\n")
+          l.insert(b, '#pragma optimize("", on)'); l.insert(a - 1, '#pragma optimize("", off)')
+          open("core/engine.cpp", "w", encoding="utf-8").write("\n".join(l))
+          PY
       - name: Compilar el núcleo con Visual Studio
         shell: bash
         run: |
           export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*"  # que bash no tome /O2 por una ruta
-          cmake -B b -A x64 "-DCMAKE_CXX_FLAGS_RELEASE=${{ matrix.v }}"
+          cmake -B b -A x64 "-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /Zi /FS"
           r=0; cmake --build b --config Release --target w2n_core -- -p:CL_MPCount=1 > log.txt 2>&1 || r=$?
           grep -a -B12 -A3 "INTERNAL COMPILER" log.txt | cut -c1-200 || true
           grep -a "error" log.txt | head -8 | cut -c1-300 || true
